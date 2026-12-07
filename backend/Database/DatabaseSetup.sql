@@ -107,7 +107,7 @@ BEGIN
             CHECK (Rating >= 0),
 
         CONSTRAINT UQ_Cereals_Manufacturer_Name
-            UNIQUE (ManufacturerID, Name),
+            UNIQUE (ManufacturerID, Name)
     );
 END;
 GO
