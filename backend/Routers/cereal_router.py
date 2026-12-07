@@ -2,8 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Services.cereal_service import CerealService
-from backend.Services.exceptions import CerealNotFoundError
-from backend.Schemas.cereal_schema import CerealResponse
 
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
 
