@@ -1,3 +1,4 @@
+import pyodbc
 from contextlib import closing
 
 from backend.Database.connection import get_connection
@@ -111,3 +112,181 @@ class CerealRepository:
                 cereal.cups,
                 cereal.rating
             ))
+
+    
+    @staticmethod
+    def _map_row(row: pyodbc.Row) -> Cereal:
+        return Cereal(
+            cereal_id=row.CerealID,
+            manufacturer_id=row.ManufacturerID,
+            cereal_type_id=row.CerealTypeID,
+            name=row.Name,
+            calories=row.Calories,
+            protein=row.Protein,
+            fat=row.Fat,
+            sodium=row.Sodium,
+            fiber=row.Fiber,
+            carbohydrates=row.Carbohydrates,
+            sugars=row.Sugars,
+            potassium=row.Potassium,
+            vitamins=row.Vitamins,
+            shelf=row.Shelf,
+            weight=row.Weight,
+            cups=row.Cups,
+            rating=row.Rating
+        )
+
+    def get_all(self) -> list[Cereal]:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+
+            cursor.execute("""
+                SELECT *
+                FROM dbo.Cereals
+                ORDER BY CerealID
+            """)
+
+            return [self._map_row(row) for row in cursor]
+
+    def get_by_id(self, cereal_id: int) -> Cereal | None:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+
+            cursor.execute("""
+                SELECT *
+                FROM dbo.Cereals
+                WHERE CerealID = ?
+            """, (cereal_id,))
+
+            row = cursor.fetchone()
+
+            return self._map_row(row) if row is not None else None
+
+    def create(self, cereal: Cereal) -> Cereal:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+
+            try:
+                cursor.execute("""
+                    INSERT INTO dbo.Cereals
+                    (
+                        ManufacturerID, CerealTypeID, Name,
+                        Calories, Protein, Fat, Sodium,
+                        Fiber, Carbohydrates, Sugars,
+                        Potassium, Vitamins, Shelf,
+                        Weight, Cups, Rating
+                    )
+                    OUTPUT INSERTED.*
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+                            ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    cereal.manufacturer_id,
+                    cereal.cereal_type_id,
+                    cereal.name,
+                    cereal.calories,
+                    cereal.protein,
+                    cereal.fat,
+                    cereal.sodium,
+                    cereal.fiber,
+                    cereal.carbohydrates,
+                    cereal.sugars,
+                    cereal.potassium,
+                    cereal.vitamins,
+                    cereal.shelf,
+                    cereal.weight,
+                    cereal.cups,
+                    cereal.rating
+                ))
+
+                row = cursor.fetchone()
+
+                if row is None:
+                    raise RuntimeError("Failed to create cereal.")
+
+                created_cereal = self._map_row(row)
+
+                conn.commit()
+
+                return created_cereal
+
+            except Exception:
+                conn.rollback()
+                raise
+
+    def update(self, cereal_id: int, cereal: Cereal) -> Cereal | None:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+
+            try:
+                cursor.execute("""
+                    UPDATE dbo.Cereals
+                    SET
+                        ManufacturerID = ?,
+                        CerealTypeID = ?,
+                        Name = ?,
+                        Calories = ?,
+                        Protein = ?,
+                        Fat = ?,
+                        Sodium = ?,
+                        Fiber = ?,
+                        Carbohydrates = ?,
+                        Sugars = ?,
+                        Potassium = ?,
+                        Vitamins = ?,
+                        Shelf = ?,
+                        Weight = ?,
+                        Cups = ?,
+                        Rating = ?
+                    OUTPUT INSERTED.*
+                    WHERE CerealID = ?
+                """, (
+                    cereal.manufacturer_id,
+                    cereal.cereal_type_id,
+                    cereal.name,
+                    cereal.calories,
+                    cereal.protein,
+                    cereal.fat,
+                    cereal.sodium,
+                    cereal.fiber,
+                    cereal.carbohydrates,
+                    cereal.sugars,
+                    cereal.potassium,
+                    cereal.vitamins,
+                    cereal.shelf,
+                    cereal.weight,
+                    cereal.cups,
+                    cereal.rating,
+                    cereal_id
+                ))
+
+                row = cursor.fetchone()
+
+                updated_cereal = self._map_row(row) if row is not None else None
+
+                conn.commit()
+
+                return updated_cereal
+
+            except Exception:
+                conn.rollback()
+                raise
+
+    def delete(self, cereal_id: int) -> bool:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+
+            try:
+                cursor.execute("""
+                    DELETE FROM dbo.Cereals
+                    WHERE CerealID = ?
+                """, (cereal_id,))
+
+                deleted = cursor.rowcount > 0
+
+                conn.commit()
+
+                return deleted
+
+            except Exception:
+                conn.rollback()
+                raise

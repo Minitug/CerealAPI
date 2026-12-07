@@ -1,0 +1,14 @@
+class CerealNotFoundError(Exception):
+    pass
+
+
+class DuplicateCerealError(Exception):
+    pass
+
+
+class InvalidManufacturerError(Exception):
+    pass
+
+
+class InvalidCerealTypeError(Exception):
+    pass
