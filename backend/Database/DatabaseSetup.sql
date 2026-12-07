@@ -104,7 +104,10 @@ BEGIN
             CHECK (Weight > 0 AND Cups > 0),
 
         CONSTRAINT CK_Cereals_Rating
-            CHECK (Rating >= 0)
+            CHECK (Rating >= 0),
+
+        CONSTRAINT UQ_Cereals_Manufacturer_Name
+            UNIQUE (ManufacturerID, Name),
     );
 END;
 GO
