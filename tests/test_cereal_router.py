@@ -10,7 +10,8 @@ from backend.Services.exceptions import (
     CerealNotFoundError,
     DuplicateCerealError,
     InvalidManufacturerError,
-    InvalidCerealTypeError
+    InvalidCerealTypeError,
+    InvalidFilterError
 )
 
 
@@ -49,7 +50,7 @@ def test_get_all(client, service, cereal_response):
         cereal_response.model_dump(mode="json")
     ]
 
-    service.get_all.assert_called_once()
+    service.get_all.assert_called_once_with({})
 
 
 def test_get_all_empty(client, service):
@@ -221,3 +222,48 @@ def test_delete_invalid_id(client, service):
     assert response.status_code == 422
 
     service.delete.assert_not_called()
+
+
+def test_get_all_with_filters(client, service):
+    service.get_all.return_value = []
+
+    response = client.get(
+        "/api/cereals",
+        params={
+            "fat": "0",
+            "calories_lte": "100",
+            "sort": "rating",
+            "order": "desc"
+        }
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+    service.get_all.assert_called_once_with({
+        "fat": "0",
+        "calories_lte": "100",
+        "sort": "rating",
+        "order": "desc"
+    })
+
+
+def test_get_all_invalid_filter(client, service):
+    service.get_all.side_effect = InvalidFilterError(
+        "Invalid value for calories: abc."
+    )
+
+    response = client.get(
+        "/api/cereals",
+        params={"calories": "abc"}
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "Invalid value for calories: abc."
+    }
+
+    service.get_all.assert_called_once_with({
+        "calories": "abc"
+    })
+    

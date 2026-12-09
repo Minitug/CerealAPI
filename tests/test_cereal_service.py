@@ -1,6 +1,7 @@
 import pytest
 import pyodbc
 from unittest.mock import Mock
+from decimal import Decimal
 
 from backend.Models.cereal import Cereal
 from backend.Repositories.cereal_repository import CerealRepository
@@ -10,7 +11,14 @@ from backend.Services.exceptions import (
     CerealNotFoundError,
     DuplicateCerealError,
     InvalidManufacturerError,
-    InvalidCerealTypeError
+    InvalidCerealTypeError,
+    InvalidFilterError
+)
+from backend.Models.cereal_filter import (
+    CerealFilter,
+    CerealSort,
+    FilterOperator,
+    SortDirection
 )
 
 
@@ -42,13 +50,13 @@ def cereal_request(cereal_data):
 def test_get_all(service, repository, cereal):
     repository.get_all.return_value = [cereal]
 
-    result = service.get_all()
+    results = service.get_all()
 
-    assert len(result) == 1
-    assert isinstance(result[0], CerealResponse)
-    assert result[0].cereal_id == 1
+    assert len(results) == 1
+    assert results[0].cereal_id == cereal.cereal_id
+    assert results[0].name == cereal.name
 
-    repository.get_all.assert_called_once()
+    repository.get_all.assert_called_once_with([], CerealSort())
 
 
 def test_get_all_empty(service, repository):
@@ -187,3 +195,140 @@ def test_delete_not_found(service, repository):
 
     with pytest.raises(CerealNotFoundError):
         service.delete(999)
+
+def test_get_all_with_filters_and_sorting(service, repository):
+    repository.get_all.return_value = []
+
+    service.get_all({
+        "fat": "0",
+        "calories_lte": "100",
+        "sort": "rating",
+        "order": "desc"
+    })
+
+    repository.get_all.assert_called_once_with(
+        [
+            CerealFilter("fat", FilterOperator.EQ, 0),
+            CerealFilter("calories", FilterOperator.LTE, 100)
+        ],
+        CerealSort("rating", SortDirection.DESC)
+    )
+
+
+@pytest.mark.parametrize(
+    "key, operator",
+    [
+        ("calories", FilterOperator.EQ),
+        ("calories_eq", FilterOperator.EQ),
+        ("calories_ne", FilterOperator.NE),
+        ("calories_gt", FilterOperator.GT),
+        ("calories_gte", FilterOperator.GTE),
+        ("calories_lt", FilterOperator.LT),
+        ("calories_lte", FilterOperator.LTE)
+    ]
+)
+def test_get_all_filter_operators(
+    service, repository, key, operator
+):
+    repository.get_all.return_value = []
+
+    service.get_all({key: "100"})
+
+    repository.get_all.assert_called_once_with(
+        [CerealFilter("calories", operator, 100)],
+        CerealSort()
+    )
+
+
+@pytest.mark.parametrize(
+    "key, value, expected_filter",
+    [
+        (
+            "manufacturer_id",
+            "4",
+            CerealFilter("manufacturer_id", FilterOperator.EQ, 4)
+        ),
+        (
+            "manufacturer_id_ne",
+            "4",
+            CerealFilter("manufacturer_id", FilterOperator.NE, 4)
+        ),
+        (
+            "fiber_gte",
+            "2.5",
+            CerealFilter("fiber", FilterOperator.GTE, Decimal("2.5"))
+        ),
+        (
+            "name",
+            "Corn Flakes",
+            CerealFilter("name", FilterOperator.EQ, "Corn Flakes")
+        )
+    ]
+)
+def test_get_all_filter_types(
+    service, repository, key, value, expected_filter
+):
+    repository.get_all.return_value = []
+
+    service.get_all({key: value})
+
+    repository.get_all.assert_called_once_with(
+        [expected_filter],
+        CerealSort()
+    )
+
+
+@pytest.mark.parametrize(
+    "query_params",
+    [
+        {"colour": "red"},
+        {"calories_invalid": "100"},
+        {"calories": "abc"},
+        {"calories": "2.5"},
+        {"calories": "2147483648"},
+        {"fiber": "abc"},
+        {"fiber": "NaN"},
+        {"fiber": "Infinity"},
+        {"name_gt": "Corn Flakes"},
+        {"sort": "colour"},
+        {"order": "sideways"}
+    ]
+)
+def test_get_all_invalid_filters(
+    service, repository, query_params
+):
+    with pytest.raises(InvalidFilterError):
+        service.get_all(query_params)
+
+    repository.get_all.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query_params",
+    [
+        {"fat; DROP TABLE Cereals; --": "0"},
+        {"sort": "rating; DROP TABLE Cereals; --"},
+        {"order": "DESC; DROP TABLE Cereals; --"},
+        {"calories": "0 OR 1=1"}
+    ]
+)
+def test_get_all_rejects_sql_injection(
+    service, repository, query_params
+):
+    with pytest.raises(InvalidFilterError):
+        service.get_all(query_params)
+
+    repository.get_all.assert_not_called()
+
+
+def test_get_all_accepts_parameterised_text(service, repository):
+    repository.get_all.return_value = []
+
+    value = "' OR 1=1 --"
+
+    service.get_all({"name": value})
+
+    repository.get_all.assert_called_once_with(
+        [CerealFilter("name", FilterOperator.EQ, value)],
+        CerealSort()
+    )

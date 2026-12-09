@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Services.cereal_service import CerealService
@@ -8,6 +8,7 @@ from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
 from backend.Services.exceptions import (
     CerealNotFoundError,
     DuplicateCerealError,
+    InvalidFilterError,
     InvalidManufacturerError,
     InvalidCerealTypeError
 )
@@ -24,9 +25,19 @@ def get_cereal_service() -> CerealService:
 
 @router.get("", response_model=list[CerealResponse])
 def get_all(
+    request: Request,
     service: CerealService = Depends(get_cereal_service)
 ):
-    return service.get_all()
+    try:
+        query_params = dict(request.query_params)
+
+        return service.get_all(query_params)
+
+    except InvalidFilterError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error)
+        ) from error
 
 
 @router.get("/{cereal_id}", response_model=CerealResponse)
