@@ -3,9 +3,30 @@ from contextlib import closing
 
 from backend.Database.connection import get_connection
 from backend.Models.cereal import Cereal
+from backend.Models.cereal_filter import CerealFilter, CerealSort
 
 
 class CerealRepository:
+
+    FILTER_COLUMNS = {
+        "cereal_id": "CerealID",
+        "manufacturer_id": "ManufacturerID",
+        "cereal_type_id": "CerealTypeID",
+        "name": "Name",
+        "calories": "Calories",
+        "protein": "Protein",
+        "fat": "Fat",
+        "sodium": "Sodium",
+        "fiber": "Fiber",
+        "carbohydrates": "Carbohydrates",
+        "sugars": "Sugars",
+        "potassium": "Potassium",
+        "vitamins": "Vitamins",
+        "shelf": "Shelf",
+        "weight": "Weight",
+        "cups": "Cups",
+        "rating": "Rating"
+    }
 
     def get_manufacturer_ids(self) -> dict[str, int]:
         with closing(get_connection()) as conn:
@@ -136,15 +157,40 @@ class CerealRepository:
             rating=row.Rating
         )
 
-    def get_all(self) -> list[Cereal]:
+    def get_all(
+        self,
+        filters: list[CerealFilter] | None = None,
+        sorting: CerealSort | None = None
+    ) -> list[Cereal]:
+
+        query = "SELECT * FROM dbo.Cereals"
+        conditions = []
+        parameters = []
+
+        for cereal_filter in filters or []:
+            column = self.FILTER_COLUMNS[cereal_filter.field]
+            operator = cereal_filter.operator.value
+
+            conditions.append(f"{column} {operator} ?")
+            parameters.append(cereal_filter.value)
+
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+
+        sorting = sorting or CerealSort()
+
+        sort_column = self.FILTER_COLUMNS[sorting.field]
+        sort_direction = sorting.direction.value
+
+        query += f" ORDER BY {sort_column} {sort_direction}"
+
+        if sorting.field != "cereal_id":
+            query += ", CerealID ASC"
+
         with closing(get_connection()) as conn:
             cursor = conn.cursor()
 
-            cursor.execute("""
-                SELECT *
-                FROM dbo.Cereals
-                ORDER BY CerealID
-            """)
+            cursor.execute(query, parameters)
 
             return [self._map_row(row) for row in cursor]
 

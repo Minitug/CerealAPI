@@ -12,3 +12,6 @@ class InvalidManufacturerError(Exception):
 
 class InvalidCerealTypeError(Exception):
     pass
+
+class InvalidFilterError(Exception):
+    pass

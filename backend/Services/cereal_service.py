@@ -2,22 +2,74 @@ import pyodbc
 from backend.Models.cereal import Cereal
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
+from decimal import Decimal, InvalidOperation
 
 from backend.Services.exceptions import (
     CerealNotFoundError,
     DuplicateCerealError,
     InvalidManufacturerError,
-    InvalidCerealTypeError
+    InvalidCerealTypeError,
+    InvalidFilterError
+)
+from backend.Models.cereal_filter import (
+    CerealFilter,
+    FilterOperator,
+    CerealSort,
+    SortDirection
 )
 
-
 class CerealService:
+
+    FILTER_FIELDS = {
+    "cereal_id": int,
+    "manufacturer_id": int,
+    "cereal_type_id": int,
+    "name": str,
+    "calories": int,
+    "protein": int,
+    "fat": int,
+    "sodium": int,
+    "fiber": Decimal,
+    "carbohydrates": Decimal,
+    "sugars": int,
+    "potassium": int,
+    "vitamins": int,
+    "shelf": int,
+    "weight": Decimal,
+    "cups": Decimal,
+    "rating": Decimal
+    }
+
+    FILTER_OPERATORS = {
+        "eq": FilterOperator.EQ,
+        "ne": FilterOperator.NE,
+        "gt": FilterOperator.GT,
+        "gte": FilterOperator.GTE,
+        "lt": FilterOperator.LT,
+        "lte": FilterOperator.LTE
+    }
 
     def __init__(self, repository: CerealRepository):
         self.repository = repository
 
-    def get_all(self) -> list[CerealResponse]:
-        cereals = self.repository.get_all()
+    def get_all(
+        self,
+        query_params: dict[str, str] | None = None
+    ) -> list[CerealResponse]:
+
+        params = dict(query_params or {})
+
+        sort_field = params.pop("sort", "cereal_id")
+        sort_order = params.pop("order", "asc")
+
+        sorting = self._parse_sort(sort_field, sort_order)
+
+        filters = [
+            self._parse_filter(key, value)
+            for key, value in params.items()
+        ]
+
+        cereals = self.repository.get_all(filters, sorting)
 
         return [
             CerealResponse.model_validate(cereal)
@@ -96,3 +148,66 @@ class CerealService:
             raise CerealNotFoundError(
                 f"Cereal {cereal_id} does not exist."
             )
+
+    def _parse_filter(self, key: str, value: str) -> CerealFilter:
+        field = key
+        operator = FilterOperator.EQ
+
+        if key not in self.FILTER_FIELDS:
+            field, _, suffix = key.rpartition("_")
+
+            if suffix not in self.FILTER_OPERATORS:
+                raise InvalidFilterError(
+                    f"Invalid filter: {key}."
+                )
+
+            operator = self.FILTER_OPERATORS[suffix]
+
+        if field not in self.FILTER_FIELDS:
+            raise InvalidFilterError(
+                f"Unknown filter field: {field}."
+            )
+
+        field_type = self.FILTER_FIELDS[field]
+
+        if field_type is str and operator not in (
+            FilterOperator.EQ,
+            FilterOperator.NE
+        ):
+            raise InvalidFilterError(
+                f"Operator {operator.value} is not supported for {field}."
+            )
+
+        try:
+            converted_value = field_type(value)
+
+            if isinstance(converted_value, Decimal):
+                if not converted_value.is_finite():
+                    raise ValueError("Non-finite decimal.")
+
+            if isinstance(converted_value, int):
+                if not -2147483648 <= converted_value <= 2147483647:
+                    raise ValueError("Integer outside SQL Server INT range.")
+
+        except (ValueError, InvalidOperation) as error:
+            raise InvalidFilterError(
+                f"Invalid value for {field}: {value}."
+            ) from error
+
+        return CerealFilter(field, operator, converted_value)
+
+    def _parse_sort(self, field: str, order: str) -> CerealSort:
+        if field not in self.FILTER_FIELDS:
+            raise InvalidFilterError(
+                f"Unknown sorting field: {field}."
+            )
+
+        try:
+            direction = SortDirection(order.upper())
+
+        except ValueError as error:
+            raise InvalidFilterError(
+                f"Invalid sorting direction: {order}."
+            ) from error
+
+        return CerealSort(field, direction)
