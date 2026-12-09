@@ -38,3 +38,5 @@ class CerealResponse(CerealBase):
     model_config = ConfigDict(from_attributes=True)
 
     cereal_id: int = Field(gt=0)
+    manufacturer_name: str
+    cereal_type_name: str

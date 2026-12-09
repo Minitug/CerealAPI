@@ -37,7 +37,9 @@ class CerealService:
     "shelf": int,
     "weight": Decimal,
     "cups": Decimal,
-    "rating": Decimal
+    "rating": Decimal,
+    "manufacturer_name": str,
+    "cereal_type_name": str
     }
 
     FILTER_OPERATORS = {

@@ -24,3 +24,5 @@ class Cereal:
     rating: Decimal
 
     cereal_id: int | None = None
+    manufacturer_name: str | None = None
+    cereal_type_name: str | None = None
