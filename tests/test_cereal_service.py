@@ -39,7 +39,12 @@ def service(repository):
 
 @pytest.fixture
 def cereal(cereal_data):
-    return Cereal(**cereal_data, cereal_id=1)
+    return Cereal(
+        **cereal_data,
+        cereal_id=1,
+        manufacturer_name="Nabisco",
+        cereal_type_name="Cold"
+    )
 
 
 @pytest.fixture
@@ -55,6 +60,8 @@ def test_get_all(service, repository, cereal):
     assert len(results) == 1
     assert results[0].cereal_id == cereal.cereal_id
     assert results[0].name == cereal.name
+    assert results[0].manufacturer_name == "Nabisco"
+    assert results[0].cereal_type_name == "Cold"
 
     repository.get_all.assert_called_once_with([], CerealSort())
 
@@ -90,6 +97,8 @@ def test_create(service, repository, cereal, cereal_request):
 
     assert isinstance(result, CerealResponse)
     assert result.cereal_id == 1
+    assert result.manufacturer_name == "Nabisco"
+    assert result.cereal_type_name == "Cold"
 
     repository.create.assert_called_once_with(
         Cereal(**cereal_request.model_dump())
@@ -138,6 +147,8 @@ def test_update(service, repository, cereal, cereal_request):
     assert isinstance(result, CerealResponse)
     assert result.cereal_id == 1
     assert result.calories == 150
+    assert result.manufacturer_name == "Nabisco"
+    assert result.cereal_type_name == "Cold"
 
     repository.update.assert_called_once_with(
         1, Cereal(**cereal_request.model_dump())

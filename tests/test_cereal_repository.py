@@ -11,6 +11,18 @@ from backend.Models.cereal_filter import (
 from backend.Repositories.cereal_repository import CerealRepository
 
 
+EXPECTED_SELECT = (
+    "SELECT c.*, "
+    "m.Name AS ManufacturerName, "
+    "ct.Name AS CerealTypeName "
+    "FROM dbo.Cereals AS c "
+    "INNER JOIN dbo.Manufacturers AS m "
+    "ON c.ManufacturerID = m.ManufacturerID "
+    "INNER JOIN dbo.CerealTypes AS ct "
+    "ON c.CerealTypeID = ct.CerealTypeID"
+)
+
+
 @pytest.fixture
 def repository():
     return CerealRepository()
@@ -33,8 +45,9 @@ def cursor():
 def test_get_all_without_filters(repository, cursor):
     repository.get_all()
 
-    cursor.execute.assert_called_once_with(
-        "SELECT * FROM dbo.Cereals ORDER BY CerealID ASC",
+    assert_query(
+        cursor,
+        EXPECTED_SELECT + " ORDER BY c.CerealID ASC",
         []
     )
 
@@ -46,10 +59,11 @@ def test_get_all_with_single_filter(repository, cursor):
 
     repository.get_all(filters)
 
-    cursor.execute.assert_called_once_with(
-        "SELECT * FROM dbo.Cereals "
-        "WHERE Fat = ? "
-        "ORDER BY CerealID ASC",
+    assert_query(
+        cursor,
+        EXPECTED_SELECT +
+        " WHERE c.Fat = ?"
+        " ORDER BY c.CerealID ASC",
         [0]
     )
 
@@ -62,10 +76,11 @@ def test_get_all_with_multiple_filters(repository, cursor):
 
     repository.get_all(filters)
 
-    cursor.execute.assert_called_once_with(
-        "SELECT * FROM dbo.Cereals "
-        "WHERE Fat = ? AND Calories <= ? "
-        "ORDER BY CerealID ASC",
+    assert_query(
+        cursor,
+        EXPECTED_SELECT +
+        " WHERE c.Fat = ? AND c.Calories <= ?"
+        " ORDER BY c.CerealID ASC",
         [0, 100]
     )
 
@@ -74,9 +89,10 @@ def test_get_all_with_sorting(repository, cursor):
 
     repository.get_all(sorting=sorting)
 
-    cursor.execute.assert_called_once_with(
-        "SELECT * FROM dbo.Cereals "
-        "ORDER BY Rating DESC, CerealID ASC",
+    assert_query(
+        cursor,
+        EXPECTED_SELECT +
+        " ORDER BY c.Rating DESC, c.CerealID ASC",
         []
     )
 
@@ -100,12 +116,14 @@ def test_get_all_comparison_operators(
 
     repository.get_all(filters)
 
-    cursor.execute.assert_called_once_with(
-        f"SELECT * FROM dbo.Cereals "
-        f"WHERE Calories {expected_sql} ? "
-        f"ORDER BY CerealID ASC",
+    assert_query(
+        cursor,
+        EXPECTED_SELECT +
+        f" WHERE c.Calories {expected_sql} ?"
+        " ORDER BY c.CerealID ASC",
         [100]
     )
+
 
 def test_get_all_parameterises_malicious_input(repository, cursor):
     malicious_value = "' OR 1=1 --"
@@ -116,9 +134,19 @@ def test_get_all_parameterises_malicious_input(repository, cursor):
 
     repository.get_all(filters)
 
-    cursor.execute.assert_called_once_with(
-        "SELECT * FROM dbo.Cereals "
-        "WHERE Name = ? "
-        "ORDER BY CerealID ASC",
+    assert_query(
+        cursor,
+        EXPECTED_SELECT +
+        " WHERE c.Name = ?"
+        " ORDER BY c.CerealID ASC",
         [malicious_value]
     )
+
+
+def assert_query(cursor, expected_sql, expected_parameters):
+    cursor.execute.assert_called_once()
+
+    query, parameters = cursor.execute.call_args.args
+
+    assert " ".join(query.split()) == " ".join(expected_sql.split())
+    assert parameters == expected_parameters

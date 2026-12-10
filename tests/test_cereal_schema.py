@@ -54,7 +54,9 @@ def test_name_whitespace(cereal_data):
     ("rating", -1),
     ("fiber", Decimal("1.123")),
     ("rating", Decimal("1.1234567")),
-    ("cereal_id", 999)
+    ("cereal_id", 999),
+    ("manufacturer_name", "Nabisco"),
+    ("cereal_type_name", "Cold")
 ])
 def test_invalid_request(cereal_data, field, value):
     cereal_data[field] = value
@@ -69,12 +71,33 @@ def test_invalid_request(cereal_data, field, value):
 
 
 def test_response_from_model(cereal_data):
-    cereal = Cereal(**cereal_data, cereal_id=1)
+    cereal = Cereal(
+        **cereal_data,
+        cereal_id=1,
+        manufacturer_name="Nabisco",
+        cereal_type_name="Cold"
+    )
 
     response = CerealResponse.model_validate(cereal)
 
     assert response.cereal_id == 1
-    assert response.model_dump(exclude={"cereal_id"}) == cereal_data
+    assert response.manufacturer_name == "Nabisco"
+    assert response.cereal_type_name == "Cold"
+
+    assert response.model_dump(
+        exclude={"cereal_id", "manufacturer_name", "cereal_type_name"}
+    ) == cereal_data
+
+
+def test_response_without_id(cereal_data):
+    cereal = Cereal(
+        **cereal_data,
+        manufacturer_name="Nabisco",
+        cereal_type_name="Cold"
+    )
+
+    with pytest.raises(ValidationError):
+        CerealResponse.model_validate(cereal)
 
 
 def test_response_without_id(cereal_data):
