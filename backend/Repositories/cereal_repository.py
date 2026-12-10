@@ -8,24 +8,38 @@ from backend.Models.cereal_filter import CerealFilter, CerealSort
 
 class CerealRepository:
 
+    SELECT_CEREALS = """
+        SELECT
+            c.*,
+            m.Name AS ManufacturerName,
+            ct.Name AS CerealTypeName
+        FROM dbo.Cereals AS c
+        INNER JOIN dbo.Manufacturers AS m
+            ON c.ManufacturerID = m.ManufacturerID
+        INNER JOIN dbo.CerealTypes AS ct
+            ON c.CerealTypeID = ct.CerealTypeID
+    """
+
     FILTER_COLUMNS = {
-        "cereal_id": "CerealID",
-        "manufacturer_id": "ManufacturerID",
-        "cereal_type_id": "CerealTypeID",
-        "name": "Name",
-        "calories": "Calories",
-        "protein": "Protein",
-        "fat": "Fat",
-        "sodium": "Sodium",
-        "fiber": "Fiber",
-        "carbohydrates": "Carbohydrates",
-        "sugars": "Sugars",
-        "potassium": "Potassium",
-        "vitamins": "Vitamins",
-        "shelf": "Shelf",
-        "weight": "Weight",
-        "cups": "Cups",
-        "rating": "Rating"
+        "cereal_id": "c.CerealID",
+        "manufacturer_id": "c.ManufacturerID",
+        "manufacturer_name": "m.Name",
+        "cereal_type_id": "c.CerealTypeID",
+        "cereal_type_name": "ct.Name",
+        "name": "c.Name",
+        "calories": "c.Calories",
+        "protein": "c.Protein",
+        "fat": "c.Fat",
+        "sodium": "c.Sodium",
+        "fiber": "c.Fiber",
+        "carbohydrates": "c.Carbohydrates",
+        "sugars": "c.Sugars",
+        "potassium": "c.Potassium",
+        "vitamins": "c.Vitamins",
+        "shelf": "c.Shelf",
+        "weight": "c.Weight",
+        "cups": "c.Cups",
+        "rating": "c.Rating"
     }
 
     def get_manufacturer_ids(self) -> dict[str, int]:
@@ -154,7 +168,9 @@ class CerealRepository:
             shelf=row.Shelf,
             weight=row.Weight,
             cups=row.Cups,
-            rating=row.Rating
+            rating=row.Rating,
+            manufacturer_name=getattr(row, "ManufacturerName", None),
+            cereal_type_name=getattr(row, "CerealTypeName", None)
         )
 
     def get_all(
@@ -163,7 +179,7 @@ class CerealRepository:
         sorting: CerealSort | None = None
     ) -> list[Cereal]:
 
-        query = "SELECT * FROM dbo.Cereals"
+        query = self.SELECT_CEREALS.strip()
         conditions = []
         parameters = []
 
@@ -185,7 +201,7 @@ class CerealRepository:
         query += f" ORDER BY {sort_column} {sort_direction}"
 
         if sorting.field != "cereal_id":
-            query += ", CerealID ASC"
+            query += ", c.CerealID ASC"
 
         with closing(get_connection()) as conn:
             cursor = conn.cursor()
@@ -198,11 +214,10 @@ class CerealRepository:
         with closing(get_connection()) as conn:
             cursor = conn.cursor()
 
-            cursor.execute("""
-                SELECT *
-                FROM dbo.Cereals
-                WHERE CerealID = ?
-            """, (cereal_id,))
+            cursor.execute(
+                self.SELECT_CEREALS + " WHERE c.CerealID = ?",
+                (cereal_id,)
+            )
 
             row = cursor.fetchone()
 
@@ -248,6 +263,16 @@ class CerealRepository:
 
                 if row is None:
                     raise RuntimeError("Failed to create cereal.")
+
+                cursor.execute(
+                    self.SELECT_CEREALS + " WHERE c.CerealID = ?",
+                    (row.CerealID,)
+                )
+
+                row = cursor.fetchone()
+
+                if row is None:
+                    raise RuntimeError("Failed to retrieve created cereal.")
 
                 created_cereal = self._map_row(row)
 
@@ -307,7 +332,20 @@ class CerealRepository:
 
                 row = cursor.fetchone()
 
-                updated_cereal = self._map_row(row) if row is not None else None
+                updated_cereal = None
+
+                if row is not None:
+                    cursor.execute(
+                        self.SELECT_CEREALS + " WHERE c.CerealID = ?",
+                        (row.CerealID,)
+                    )
+
+                    row = cursor.fetchone()
+
+                    if row is None:
+                        raise RuntimeError("Failed to retrieve updated cereal.")
+
+                    updated_cereal = self._map_row(row)
 
                 conn.commit()
 

@@ -32,7 +32,12 @@ def client(service):
 
 @pytest.fixture
 def cereal_response(cereal_data):
-    return CerealResponse(**cereal_data, cereal_id=1)
+    return CerealResponse(
+        **cereal_data,
+        cereal_id=1,
+        manufacturer_name="Nabisco",
+        cereal_type_name="Cold"
+    )
 
 
 @pytest.fixture
