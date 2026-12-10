@@ -2,8 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Services.cereal_service import CerealService
-
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
+from backend.Dependencies.auth import require_authentication
 
 from backend.Services.exceptions import (
     CerealNotFoundError,
@@ -58,7 +58,8 @@ def get_by_id(
 @router.post(
     "",
     response_model=CerealResponse,
-    status_code=status.HTTP_201_CREATED
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_authentication)]
 )
 def create(
     request: CerealRequest,
@@ -80,7 +81,11 @@ def create(
         ) from error
 
 
-@router.put("/{cereal_id}", response_model=CerealResponse)
+@router.put(
+    "/{cereal_id}",
+    response_model=CerealResponse,
+    dependencies=[Depends(require_authentication)]
+)
 def update(
     cereal_id: int,
     request: CerealRequest,
@@ -110,7 +115,8 @@ def update(
 
 @router.delete(
     "/{cereal_id}",
-    status_code=status.HTTP_204_NO_CONTENT
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_authentication)]
 )
 def delete(
     cereal_id: int,
