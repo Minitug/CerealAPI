@@ -150,3 +150,50 @@ def assert_query(cursor, expected_sql, expected_parameters):
 
     assert " ".join(query.split()) == " ".join(expected_sql.split())
     assert parameters == expected_parameters
+
+
+@pytest.mark.parametrize(
+    "field, value, column",
+    [
+        ("manufacturer_name", "Nabisco", "m.Name"),
+        ("cereal_type_name", "Cold", "ct.Name")
+    ]
+)
+def test_get_all_filter_by_lookup_name(
+    repository, cursor, field, value, column
+):
+    filters = [
+        CerealFilter(field, FilterOperator.EQ, value)
+    ]
+
+    repository.get_all(filters)
+
+    assert_query(
+        cursor,
+        EXPECTED_SELECT +
+        f" WHERE {column} = ?"
+        " ORDER BY c.CerealID ASC",
+        [value]
+    )
+
+
+@pytest.mark.parametrize(
+    "field, column",
+    [
+        ("manufacturer_name", "m.Name"),
+        ("cereal_type_name", "ct.Name")
+    ]
+)
+def test_get_all_sort_by_lookup_name(
+    repository, cursor, field, column
+):
+    sorting = CerealSort(field, SortDirection.DESC)
+
+    repository.get_all(sorting=sorting)
+
+    assert_query(
+        cursor,
+        EXPECTED_SELECT +
+        f" ORDER BY {column} DESC, c.CerealID ASC",
+        []
+    )

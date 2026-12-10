@@ -273,6 +273,21 @@ def test_get_all_filter_operators(
             "name",
             "Corn Flakes",
             CerealFilter("name", FilterOperator.EQ, "Corn Flakes")
+        ),
+        (
+            "manufacturer_name",
+            "Nabisco",
+            CerealFilter("manufacturer_name", FilterOperator.EQ, "Nabisco")
+        ),
+        (
+            "cereal_type_name",
+            "Cold",
+            CerealFilter("cereal_type_name", FilterOperator.EQ, "Cold")
+        ),
+        (
+            "manufacturer_name_ne",
+            "Kelloggs",
+            CerealFilter("manufacturer_name", FilterOperator.NE, "Kelloggs")
         )
     ]
 )
@@ -302,7 +317,9 @@ def test_get_all_filter_types(
         {"fiber": "Infinity"},
         {"name_gt": "Corn Flakes"},
         {"sort": "colour"},
-        {"order": "sideways"}
+        {"order": "sideways"},
+        {"manufacturer_name_gt": "Nabisco"},
+        {"cereal_type_name_lt": "Cold"}
     ]
 )
 def test_get_all_invalid_filters(
@@ -342,4 +359,21 @@ def test_get_all_accepts_parameterised_text(service, repository):
     repository.get_all.assert_called_once_with(
         [CerealFilter("name", FilterOperator.EQ, value)],
         CerealSort()
+    )
+
+@pytest.mark.parametrize(
+    "field",
+    ["manufacturer_name", "cereal_type_name"]
+)
+def test_get_all_sort_by_lookup_name(service, repository, field):
+    repository.get_all.return_value = []
+
+    service.get_all({
+        "sort": field,
+        "order": "desc"
+    })
+
+    repository.get_all.assert_called_once_with(
+        [],
+        CerealSort(field, SortDirection.DESC)
     )
