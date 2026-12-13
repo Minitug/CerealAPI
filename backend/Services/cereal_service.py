@@ -3,6 +3,8 @@ from backend.Models.cereal import Cereal
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from backend.Services.exceptions import CerealImageNotFoundError
 
 from backend.Services.exceptions import (
     CerealNotFoundError,
@@ -50,6 +52,8 @@ class CerealService:
         "lt": FilterOperator.LT,
         "lte": FilterOperator.LTE
     }
+
+    IMAGE_DIRECTORY = Path(__file__).resolve().parents[1] / "Assets" / "Cereals"
 
     def __init__(self, repository: CerealRepository):
         self.repository = repository
@@ -213,3 +217,21 @@ class CerealService:
             ) from error
 
         return CerealSort(field, direction)
+
+    def get_image(self, cereal_id: int) -> Path:
+        filename = self.repository.get_image_filename(cereal_id)
+
+        if filename is None:
+            raise CerealImageNotFoundError(
+                f"No image found for cereal {cereal_id}."
+            )
+
+        directory = self.IMAGE_DIRECTORY.resolve()
+        image_path = (directory / filename).resolve()
+
+        if image_path.parent != directory or not image_path.is_file():
+            raise CerealImageNotFoundError(
+                f"No image found for cereal {cereal_id}."
+            )
+
+        return image_path

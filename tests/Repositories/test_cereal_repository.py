@@ -197,3 +197,98 @@ def test_get_all_sort_by_lookup_name(
         f" ORDER BY {column} DESC, c.CerealID ASC",
         []
     )
+
+
+def test_get_image_filename(repository, cursor):
+    cursor.fetchone.return_value = MagicMock(
+        ImageFilename="100% Bran.jpg"
+    )
+
+    result = repository.get_image_filename(1)
+
+    assert result == "100% Bran.jpg"
+
+    assert_query(
+        cursor,
+        "SELECT ImageFilename FROM dbo.Cereals WHERE CerealID = ?",
+        (1,)
+    )
+
+
+def test_get_image_filename_without_image(repository, cursor):
+    cursor.fetchone.return_value = MagicMock(
+        ImageFilename=None
+    )
+
+    result = repository.get_image_filename(1)
+
+    assert result is None
+
+
+def test_get_image_filename_unknown_cereal(repository, cursor):
+    cursor.fetchone.return_value = None
+
+    result = repository.get_image_filename(999999)
+
+    assert result is None
+
+
+def test_update_image_filenames(repository):
+    images = {
+        "100% Bran": "100% Bran.jpg",
+        "Cheerios": "Cheerios.jpg"
+    }
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+        cursor.rowcount = 1
+
+        result = repository.update_image_filenames(images)
+
+        assert result == 2
+        assert cursor.execute.call_count == 2
+
+        for executed_call, (name, filename) in zip(
+            cursor.execute.call_args_list,
+            images.items()
+        ):
+            query, parameters = executed_call.args
+
+            assert " ".join(query.split()) == (
+                "UPDATE dbo.Cereals "
+                "SET ImageFilename = ? "
+                "WHERE Name = ?"
+            )
+
+            assert parameters == (filename, name)
+
+        connection.commit.assert_called_once()
+        connection.rollback.assert_not_called()
+
+
+def test_update_image_filenames_rollback(repository):
+    images = {
+        "100% Bran": "100% Bran.jpg",
+        "Cheerios": "Cheerios.jpg"
+    }
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+        cursor.rowcount = 1
+
+        cursor.execute.side_effect = [
+            None,
+            RuntimeError("Database error")
+        ]
+
+        with pytest.raises(RuntimeError, match="Database error"):
+            repository.update_image_filenames(images)
+
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()

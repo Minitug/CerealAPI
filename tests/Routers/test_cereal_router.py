@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import Mock
 from fastapi.testclient import TestClient
 
+
 from backend.main import app
 from backend.Routers.cereal_router import get_cereal_service
 from backend.Services.cereal_service import CerealService
@@ -13,7 +14,8 @@ from backend.Services.exceptions import (
     DuplicateCerealError,
     InvalidManufacturerError,
     InvalidCerealTypeError,
-    InvalidFilterError
+    InvalidFilterError,
+    CerealImageNotFoundError
 )
 
 
@@ -281,4 +283,43 @@ def test_get_all_invalid_filter(client, service):
     service.get_all.assert_called_once_with({
         "calories": "abc"
     })
-    
+
+
+@pytest.mark.parametrize(
+    "filename, media_type",
+    [
+        ("Cheerios.jpg", "image/jpeg"),
+        ("Frosted Flakes.png", "image/png")
+    ]
+)
+def test_get_image(
+    client, service, tmp_path, filename, media_type
+):
+    image = tmp_path / filename
+    image_content = b"test-image-content"
+    image.write_bytes(image_content)
+
+    service.get_image.return_value = image
+
+    response = client.get("/api/cereals/1/image")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == media_type
+    assert response.content == image_content
+
+    service.get_image.assert_called_once_with(1)
+
+
+def test_get_image_not_found(client, service):
+    service.get_image.side_effect = CerealImageNotFoundError(
+        "No image found for cereal 999999."
+    )
+
+    response = client.get("/api/cereals/999999/image")
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "detail": "No image found for cereal 999999."
+    }
+
+    service.get_image.assert_called_once_with(999999)

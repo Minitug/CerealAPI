@@ -2,7 +2,7 @@ import pytest
 import pyodbc
 from unittest.mock import Mock
 from decimal import Decimal
-
+from backend.Services.exceptions import CerealImageNotFoundError
 from backend.Models.cereal import Cereal
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
@@ -377,3 +377,65 @@ def test_get_all_sort_by_lookup_name(service, repository, field):
         [],
         CerealSort(field, SortDirection.DESC)
     )
+
+
+def test_get_image(service, repository, tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "IMAGE_DIRECTORY", tmp_path)
+
+    image = tmp_path / "Cheerios.jpg"
+    image.touch()
+
+    repository.get_image_filename.return_value = image.name
+
+    result = service.get_image(1)
+
+    assert result == image.resolve()
+    repository.get_image_filename.assert_called_once_with(1)
+
+
+def test_get_image_without_filename(service, repository):
+    repository.get_image_filename.return_value = None
+
+    with pytest.raises(CerealImageNotFoundError):
+        service.get_image(1)
+
+
+def test_get_image_missing_file(
+    service, repository, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(service, "IMAGE_DIRECTORY", tmp_path)
+
+    repository.get_image_filename.return_value = "missing.jpg"
+
+    with pytest.raises(CerealImageNotFoundError):
+        service.get_image(1)
+
+
+def test_get_image_path_traversal(
+    service, repository, tmp_path, monkeypatch
+):
+    directory = tmp_path / "Cereals"
+    directory.mkdir()
+
+    outside_file = tmp_path / "outside.jpg"
+    outside_file.touch()
+
+    monkeypatch.setattr(service, "IMAGE_DIRECTORY", directory)
+
+    repository.get_image_filename.return_value = "../outside.jpg"
+
+    with pytest.raises(CerealImageNotFoundError):
+        service.get_image(1)
+
+
+def test_get_image_path_is_directory(
+    service, repository, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(service, "IMAGE_DIRECTORY", tmp_path)
+
+    (tmp_path / "Cheerios.jpg").mkdir()
+
+    repository.get_image_filename.return_value = "Cheerios.jpg"
+
+    with pytest.raises(CerealImageNotFoundError):
+        service.get_image(1)

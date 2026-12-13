@@ -374,3 +374,43 @@ class CerealRepository:
             except Exception:
                 conn.rollback()
                 raise
+
+
+    def update_image_filenames(self, images: dict[str, str]) -> int:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            updated = 0
+
+            try:
+                for name, filename in images.items():
+                    cursor.execute("""
+                        UPDATE dbo.Cereals
+                        SET ImageFilename = ?
+                        WHERE Name = ?
+                    """, (filename, name))
+
+                    updated += cursor.rowcount
+
+                conn.commit()
+                return updated
+
+            except Exception:
+                conn.rollback()
+                raise
+
+    def get_image_filename(self, cereal_id: int) -> str | None:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+
+            cursor.execute("""
+                SELECT ImageFilename
+                FROM dbo.Cereals
+                WHERE CerealID = ?
+            """, (cereal_id,))
+
+            row = cursor.fetchone()
+
+            if row is None:
+                return None
+
+            return row.ImageFilename
