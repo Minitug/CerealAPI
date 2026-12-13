@@ -75,6 +75,7 @@ BEGIN
         Weight DECIMAL(6,2) NOT NULL,
         Cups DECIMAL(6,2) NOT NULL,
         Rating DECIMAL(9,6) NOT NULL,
+        ImageFilename NVARCHAR(255) NULL,
 
         CONSTRAINT FK_Cereals_Manufacturers
             FOREIGN KEY (ManufacturerID)
@@ -109,6 +110,13 @@ BEGIN
         CONSTRAINT UQ_Cereals_Manufacturer_Name
             UNIQUE (ManufacturerID, Name)
     );
+END;
+GO
+
+IF COL_LENGTH(N'dbo.Cereals', N'ImageFilename') IS NULL
+BEGIN
+    ALTER TABLE dbo.Cereals
+        ADD ImageFilename NVARCHAR(255) NULL;
 END;
 GO
 

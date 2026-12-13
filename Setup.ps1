@@ -103,6 +103,15 @@ else {
     Write-Host "Database already contains $CerealCount cereals. Skipping import."
 }
 
+# Import product images
+Write-Host "`nImporting product images..."
+
+Invoke-Checked $Python @(
+    "-m", "backend.Scripts.import_images"
+)
+
+Write-Host "Product images imported." -ForegroundColor Green
+
 # Run automated tests
 Write-Host "`nRunning automated tests..."
 

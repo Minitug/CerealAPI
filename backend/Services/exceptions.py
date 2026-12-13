@@ -15,3 +15,6 @@ class InvalidCerealTypeError(Exception):
 
 class InvalidFilterError(Exception):
     pass
+
+class CerealImageNotFoundError(Exception):
+    pass

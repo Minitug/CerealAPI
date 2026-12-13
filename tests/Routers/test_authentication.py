@@ -149,3 +149,20 @@ def test_valid_credentials(
     )
 
     getattr(cereal_service, operation).assert_called_once()
+
+
+def test_get_image_without_authentication(
+    client, auth_service, cereal_service, tmp_path
+):
+    image = tmp_path / "Cheerios.jpg"
+    image.write_bytes(b"test-image-content")
+
+    cereal_service.get_image.return_value = image
+
+    response = client.get("/api/cereals/1/image")
+
+    assert response.status_code == 200
+    assert response.content == b"test-image-content"
+
+    auth_service.authenticate.assert_not_called()
+    cereal_service.get_image.assert_called_once_with(1)

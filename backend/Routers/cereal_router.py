@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-
+from fastapi.responses import FileResponse
+from backend.Services.exceptions import CerealImageNotFoundError
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Services.cereal_service import CerealService
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
@@ -49,6 +50,22 @@ def get_by_id(
         return service.get_by_id(cereal_id)
 
     except CerealNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error)
+        ) from error
+
+
+@router.get("/{cereal_id}/image", response_class=FileResponse)
+def get_image(
+    cereal_id: int,
+    service: CerealService = Depends(get_cereal_service)
+):
+    try:
+        image_path = service.get_image(cereal_id)
+        return FileResponse(image_path)
+
+    except CerealImageNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error)
