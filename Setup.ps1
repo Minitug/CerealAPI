@@ -15,14 +15,31 @@ function Invoke-Checked {
     }
 }
 
+function Find-Python {
+    foreach ($Command in @("python", "py")) {
+        if (Get-Command $Command -ErrorAction SilentlyContinue) {
+            try {
+                & $Command --version 2>$null | Out-Null
+
+                if ($LASTEXITCODE -eq 0) {
+                    return $Command
+                }
+            }
+            catch {
+                continue
+            }
+        }
+    }
+
+    throw "No working Python installation found."
+}
+
 Write-Host "=== Cereal API Setup ===" -ForegroundColor Cyan
 
 # Check prerequisites
 Write-Host "`nChecking prerequisites..."
 
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    throw "Python is not installed or available in PATH."
-}
+$PythonCommand = Find-Python
 
 if (-not (Get-Command SqlLocalDB -ErrorAction SilentlyContinue)) {
     throw "SQL Server LocalDB is not installed or available in PATH."
@@ -39,7 +56,7 @@ if (-not (Get-Command sqlcmd -ErrorAction SilentlyContinue)) {
     throw "sqlcmd is not installed or available in PATH."
 }
 
-Invoke-Checked "python" @("--version")
+Invoke-Checked $PythonCommand @("--version")
 
 Write-Host "Prerequisites OK." -ForegroundColor Green
 
@@ -47,7 +64,7 @@ Write-Host "Prerequisites OK." -ForegroundColor Green
 Write-Host "`nSetting up Python environment..."
 
 if (-not (Test-Path ".venv\Scripts\python.exe")) {
-    Invoke-Checked "python" @("-m", "venv", ".venv")
+    Invoke-Checked $PythonCommand @("-m", "venv", ".venv")
 }
 
 $Python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
@@ -55,7 +72,11 @@ $Python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 # Install dependencies
 Write-Host "`nInstalling dependencies..."
 
-Invoke-Checked $Python @("-m", "pip", "install", "-r", "requirements.txt")
+Invoke-Checked $Python @(
+    "-m", "pip", "install",
+    "--disable-pip-version-check",
+    "-r", "requirements.txt"
+)
 
 Write-Host "Python environment ready." -ForegroundColor Green
 
