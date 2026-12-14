@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock, patch
-
+from unittest.mock import call
+from backend.Models.cereal import Cereal
+from types import SimpleNamespace
 import pytest
 
 from backend.Models.cereal_filter import (
@@ -292,3 +294,517 @@ def test_update_image_filenames_rollback(repository):
 
         connection.rollback.assert_called_once()
         connection.commit.assert_not_called()
+
+
+def test_get_manufacturer_ids(repository, cursor):
+    cursor.__iter__.return_value = iter([
+        MagicMock(Code="K", ManufacturerID=1),
+        MagicMock(Code="G", ManufacturerID=2)
+    ])
+
+    result = repository.get_manufacturer_ids()
+
+    assert result == {"K": 1, "G": 2}
+
+    cursor.execute.assert_called_once()
+    sql = cursor.execute.call_args.args[0]
+
+    assert " ".join(sql.split()) == (
+        "SELECT Code, ManufacturerID "
+        "FROM dbo.Manufacturers"
+    )
+
+
+def test_get_manufacturer_ids_empty(repository, cursor):
+    result = repository.get_manufacturer_ids()
+
+    assert result == {}
+
+
+def test_get_cereal_type_ids(repository, cursor):
+    cursor.__iter__.return_value = iter([
+        MagicMock(Code="C", CerealTypeID=1),
+        MagicMock(Code="H", CerealTypeID=2)
+    ])
+
+    result = repository.get_cereal_type_ids()
+
+    assert result == {"C": 1, "H": 2}
+
+    cursor.execute.assert_called_once()
+    sql = cursor.execute.call_args.args[0]
+
+    assert " ".join(sql.split()) == (
+        "SELECT Code, CerealTypeID "
+        "FROM dbo.CerealTypes"
+    )
+
+
+def test_get_cereal_type_ids_empty(repository, cursor):
+    result = repository.get_cereal_type_ids()
+
+    assert result == {}
+
+
+@pytest.mark.parametrize("rowcount, expected_calls", [
+    (1, 1),
+    (0, 2)
+])
+def test_upsert_cereals(
+    repository, cereal_data, rowcount, expected_calls
+):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+        cursor.rowcount = rowcount
+
+        repository.upsert_cereals([cereal])
+
+        assert cursor.execute.call_count == expected_calls
+
+        update_sql, update_params = cursor.execute.call_args_list[0].args
+
+        assert "UPDATE dbo.Cereals" in update_sql
+
+        assert update_params == (
+            cereal.cereal_type_id,
+            cereal.calories,
+            cereal.protein,
+            cereal.fat,
+            cereal.sodium,
+            cereal.fiber,
+            cereal.carbohydrates,
+            cereal.sugars,
+            cereal.potassium,
+            cereal.vitamins,
+            cereal.shelf,
+            cereal.weight,
+            cereal.cups,
+            cereal.rating,
+            cereal.manufacturer_id,
+            cereal.name
+        )
+
+        if rowcount == 0:
+            insert_sql, insert_params = (
+                cursor.execute.call_args_list[1].args
+            )
+
+            assert "INSERT INTO dbo.Cereals" in insert_sql
+
+            assert insert_params == (
+                cereal.manufacturer_id,
+                cereal.cereal_type_id,
+                cereal.name,
+                *update_params[1:-2]
+            )
+
+        connection.commit.assert_called_once()
+        connection.rollback.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_upsert_cereals_rollback(repository, cereal_data):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.rowcount = 1
+        cursor.execute.side_effect = [
+            None,
+            RuntimeError("Database error")
+        ]
+
+        with pytest.raises(RuntimeError, match="Database error"):
+            repository.upsert_cereals([cereal, cereal])
+
+        assert cursor.execute.call_count == 2
+
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_upsert_cereals_empty(repository):
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        repository.upsert_cereals([])
+
+        cursor.execute.assert_not_called()
+        connection.commit.assert_called_once()
+        connection.rollback.assert_not_called()
+
+
+@pytest.fixture
+def cereal_row(cereal_data):
+    return SimpleNamespace(
+        CerealID=1,
+        ManufacturerID=cereal_data["manufacturer_id"],
+        CerealTypeID=cereal_data["cereal_type_id"],
+        Name=cereal_data["name"],
+        Calories=cereal_data["calories"],
+        Protein=cereal_data["protein"],
+        Fat=cereal_data["fat"],
+        Sodium=cereal_data["sodium"],
+        Fiber=cereal_data["fiber"],
+        Carbohydrates=cereal_data["carbohydrates"],
+        Sugars=cereal_data["sugars"],
+        Potassium=cereal_data["potassium"],
+        Vitamins=cereal_data["vitamins"],
+        Shelf=cereal_data["shelf"],
+        Weight=cereal_data["weight"],
+        Cups=cereal_data["cups"],
+        Rating=cereal_data["rating"],
+        ManufacturerName="Nabisco",
+        CerealTypeName="Cold"
+    )
+
+
+def test_get_by_id(repository, cursor, cereal_row, cereal_data):
+    cursor.fetchone.return_value = cereal_row
+
+    result = repository.get_by_id(1)
+
+    assert result == Cereal(
+        **cereal_data,
+        cereal_id=1,
+        manufacturer_name="Nabisco",
+        cereal_type_name="Cold"
+    )
+
+    assert_query(
+        cursor,
+        EXPECTED_SELECT + " WHERE c.CerealID = ?",
+        (1,)
+    )
+
+
+def test_get_by_id_not_found(repository, cursor):
+    cursor.fetchone.return_value = None
+
+    result = repository.get_by_id(999999)
+
+    assert result is None
+
+    assert_query(
+        cursor,
+        EXPECTED_SELECT + " WHERE c.CerealID = ?",
+        (999999,)
+    )
+
+
+def test_create(repository, cereal_data, cereal_row):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.fetchone.side_effect = [
+            SimpleNamespace(CerealID=1),
+            cereal_row
+        ]
+
+        result = repository.create(cereal)
+
+        assert result == Cereal(
+            **cereal_data,
+            cereal_id=1,
+            manufacturer_name="Nabisco",
+            cereal_type_name="Cold"
+        )
+
+        assert cursor.execute.call_count == 2
+
+        insert_sql, insert_params = (
+            cursor.execute.call_args_list[0].args
+        )
+
+        assert "INSERT INTO dbo.Cereals" in insert_sql
+        assert "OUTPUT INSERTED.*" in insert_sql
+
+        assert insert_params == (
+            cereal.manufacturer_id,
+            cereal.cereal_type_id,
+            cereal.name,
+            cereal.calories,
+            cereal.protein,
+            cereal.fat,
+            cereal.sodium,
+            cereal.fiber,
+            cereal.carbohydrates,
+            cereal.sugars,
+            cereal.potassium,
+            cereal.vitamins,
+            cereal.shelf,
+            cereal.weight,
+            cereal.cups,
+            cereal.rating
+        )
+
+        select_sql, select_params = (
+            cursor.execute.call_args_list[1].args
+        )
+
+        assert " ".join(select_sql.split()) == (
+            EXPECTED_SELECT + " WHERE c.CerealID = ?"
+        )
+        assert select_params == (1,)
+
+        connection.commit.assert_called_once()
+        connection.rollback.assert_not_called()
+        connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize("rows, expected_error, expected_calls", [
+    (
+        [None],
+        "Failed to create cereal.",
+        1
+    ),
+    (
+        [SimpleNamespace(CerealID=1), None],
+        "Failed to retrieve created cereal.",
+        2
+    )
+])
+def test_create_missing_row(
+    repository, cereal_data, rows,
+    expected_error, expected_calls
+):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+        cursor.fetchone.side_effect = rows
+
+        with pytest.raises(RuntimeError, match=expected_error):
+            repository.create(cereal)
+
+        assert cursor.execute.call_count == expected_calls
+
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_create_database_error(repository, cereal_data):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.execute.side_effect = RuntimeError("Database error")
+
+        with pytest.raises(RuntimeError, match="Database error"):
+            repository.create(cereal)
+
+        cursor.fetchone.assert_not_called()
+
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_update(repository, cereal_data, cereal_row):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.fetchone.side_effect = [
+            SimpleNamespace(CerealID=1),
+            cereal_row
+        ]
+
+        result = repository.update(1, cereal)
+
+        assert result == Cereal(
+            **cereal_data,
+            cereal_id=1,
+            manufacturer_name="Nabisco",
+            cereal_type_name="Cold"
+        )
+
+        assert cursor.execute.call_count == 2
+
+        update_sql, update_params = (
+            cursor.execute.call_args_list[0].args
+        )
+
+        assert "UPDATE dbo.Cereals" in update_sql
+        assert "OUTPUT INSERTED.*" in update_sql
+        assert "WHERE CerealID = ?" in update_sql
+
+        assert update_params == (
+            cereal.manufacturer_id,
+            cereal.cereal_type_id,
+            cereal.name,
+            cereal.calories,
+            cereal.protein,
+            cereal.fat,
+            cereal.sodium,
+            cereal.fiber,
+            cereal.carbohydrates,
+            cereal.sugars,
+            cereal.potassium,
+            cereal.vitamins,
+            cereal.shelf,
+            cereal.weight,
+            cereal.cups,
+            cereal.rating,
+            1
+        )
+
+        select_sql, select_params = (
+            cursor.execute.call_args_list[1].args
+        )
+
+        assert " ".join(select_sql.split()) == (
+            EXPECTED_SELECT + " WHERE c.CerealID = ?"
+        )
+        assert select_params == (1,)
+
+        connection.commit.assert_called_once()
+        connection.rollback.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_update_not_found(repository, cereal_data):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.fetchone.return_value = None
+
+        result = repository.update(999999, cereal)
+
+        assert result is None
+
+        cursor.execute.assert_called_once()
+        cursor.fetchone.assert_called_once()
+
+        assert cursor.execute.call_args.args[1][-1] == 999999
+
+        connection.commit.assert_called_once()
+        connection.rollback.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_update_missing_row(repository, cereal_data):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.fetchone.side_effect = [
+            SimpleNamespace(CerealID=1),
+            None
+        ]
+
+        with pytest.raises(
+            RuntimeError,
+            match="Failed to retrieve updated cereal."
+        ):
+            repository.update(1, cereal)
+
+        assert cursor.execute.call_count == 2
+
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_update_database_error(repository, cereal_data):
+    cereal = Cereal(**cereal_data)
+
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.execute.side_effect = RuntimeError("Database error")
+
+        with pytest.raises(RuntimeError, match="Database error"):
+            repository.update(1, cereal)
+
+        cursor.fetchone.assert_not_called()
+
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()
+        connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize("cereal_id, rowcount, expected", [
+    (1, 1, True),
+    (999999, 0, False)
+])
+def test_delete(repository, cereal_id, rowcount, expected):
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+        cursor.rowcount = rowcount
+
+        result = repository.delete(cereal_id)
+
+        assert result is expected
+
+        assert_query(
+            cursor,
+            "DELETE FROM dbo.Cereals WHERE CerealID = ?",
+            (cereal_id,)
+        )
+
+        connection.commit.assert_called_once()
+        connection.rollback.assert_not_called()
+        connection.close.assert_called_once()
+
+
+def test_delete_database_error(repository):
+    with patch(
+        "backend.Repositories.cereal_repository.get_connection"
+    ) as mock_connection:
+        connection = mock_connection.return_value
+        cursor = connection.cursor.return_value
+
+        cursor.execute.side_effect = RuntimeError("Database error")
+
+        with pytest.raises(RuntimeError, match="Database error"):
+            repository.delete(1)
+
+        connection.rollback.assert_called_once()
+        connection.commit.assert_not_called()
+        connection.close.assert_called_once()
