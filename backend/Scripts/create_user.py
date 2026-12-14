@@ -12,16 +12,21 @@ def main():
     parser.add_argument("username")
     args = parser.parse_args()
 
-    password = getpass("Enter password: ")
-    confirmation = getpass("Confirm password: ")
-
-    if password != confirmation:
-        parser.exit(1, "Passwords do not match.\n")
-
     service = AuthService(UserRepository())
 
     try:
-        user = service.create_user(args.username, password)
+        username = service.validate_username(args.username)
+
+        password = getpass("Enter password: ")
+        service.validate_password(password)
+
+        confirmation = getpass("Confirm password: ")
+
+        if password != confirmation:
+            parser.exit(1, "Passwords do not match.\n")
+
+        user = service.create_user(username, password)
+
     except ValueError as error:
         parser.exit(1, f"{error}\n")
 

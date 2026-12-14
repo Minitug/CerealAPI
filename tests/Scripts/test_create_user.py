@@ -11,7 +11,9 @@ def service():
     with patch(
         "backend.Scripts.create_user.AuthService"
     ) as mock_service:
-        yield mock_service.return_value
+        service = mock_service.return_value
+        service.validate_username.side_effect = lambda username: username
+        yield service
 
 
 @pytest.fixture
@@ -104,4 +106,43 @@ def test_missing_username(
     assert "username" in capsys.readouterr().err
 
     password_prompt.assert_not_called()
+    service.create_user.assert_not_called()
+
+
+@pytest.mark.parametrize("message", [
+    "Invalid username.",
+    "Username already exists.",
+    "Username cannot contain a colon."
+])
+def test_username_validation_error(
+    service, password_prompt, arguments, capsys, message
+):
+    service.validate_username.side_effect = ValueError(message)
+
+    with pytest.raises(SystemExit) as error:
+        main()
+
+    assert error.value.code == 1
+    assert message in capsys.readouterr().err
+
+    password_prompt.assert_not_called()
+    service.validate_password.assert_not_called()
+    service.create_user.assert_not_called()
+
+
+def test_password_validation_error(
+    service, password_prompt, arguments, capsys
+):
+    password_prompt.return_value = "short"
+
+    message = "Password must contain at least 8 characters."
+    service.validate_password.side_effect = ValueError(message)
+
+    with pytest.raises(SystemExit) as error:
+        main()
+
+    assert error.value.code == 1
+    assert message in capsys.readouterr().err
+
+    password_prompt.assert_called_once_with("Enter password: ")
     service.create_user.assert_not_called()

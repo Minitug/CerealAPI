@@ -23,17 +23,32 @@ class AuthService:
 
         return user
 
-    def create_user(self, username: str, password: str) -> User:
+    def validate_username(self, username: str) -> str:
         username = username.strip()
 
-        if not username or len(username) > 100:
+        if not username or len(username) > 100 or not username.isascii():
             raise ValueError("Invalid username.")
 
-        if len(password) < 8:
-            raise ValueError("Password must contain at least 8 characters.")
+        if ":" in username:
+            raise ValueError("Username cannot contain a colon.")
 
         if self.repository.get_by_username(username) is not None:
             raise ValueError("Username already exists.")
+
+        return username
+
+    def validate_password(self, password: str) -> None:
+        if len(password) < 8:
+            raise ValueError(
+                "Password must contain at least 8 characters."
+            )
+
+        if not password.isascii():
+            raise ValueError("Password must contain only ASCII characters.")
+
+    def create_user(self, username: str, password: str) -> User:
+        self.validate_password(password)
+        username = self.validate_username(username)
 
         user = User(
             username=username,
