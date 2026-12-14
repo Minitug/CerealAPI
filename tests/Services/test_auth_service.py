@@ -78,7 +78,8 @@ def test_create_user_duplicate(service, repository, user):
 @pytest.mark.parametrize("username", [
     "",
     "   ",
-    "a" * 101
+    "a" * 101,
+    "søren"
 ])
 def test_create_user_invalid_username(service, repository, username):
     with pytest.raises(ValueError, match="Invalid username"):
@@ -109,3 +110,19 @@ def test_create_user_strips_username(service, repository):
 
     assert result.username == "testuser"
     repository.get_by_username.assert_called_once_with("testuser")
+
+
+def test_create_user_username_contains_colon(service, repository):
+    with pytest.raises(ValueError, match="Username cannot contain a colon"):
+        service.create_user("test:user", "testpassword")
+
+    repository.get_by_username.assert_not_called()
+    repository.create.assert_not_called()
+
+
+def test_create_user_non_ascii_password(service, repository):
+    with pytest.raises(ValueError, match="Password must contain only ASCII"):
+        service.create_user("testuser", "testpåssword")
+
+    repository.get_by_username.assert_not_called()
+    repository.create.assert_not_called()
