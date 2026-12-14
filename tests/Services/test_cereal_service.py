@@ -308,6 +308,7 @@ def test_get_all_filter_types(
     "query_params",
     [
         {"colour": "red"},
+        {"colour_eq": "red"},
         {"calories_invalid": "100"},
         {"calories": "abc"},
         {"calories": "2.5"},
@@ -439,3 +440,27 @@ def test_get_image_path_is_directory(
 
     with pytest.raises(CerealImageNotFoundError):
         service.get_image(1)
+
+
+def test_create_integrity_error(
+    service, repository, cereal_request
+):
+    error = pyodbc.IntegrityError("Unexpected constraint violation")
+    repository.create.side_effect = error
+
+    with pytest.raises(pyodbc.IntegrityError) as exc_info:
+        service.create(cereal_request)
+
+    assert exc_info.value is error
+
+
+def test_update_integrity_error(
+    service, repository, cereal_request
+):
+    error = pyodbc.IntegrityError("Unexpected constraint violation")
+    repository.update.side_effect = error
+
+    with pytest.raises(pyodbc.IntegrityError) as exc_info:
+        service.update(1, cereal_request)
+
+    assert exc_info.value is error
