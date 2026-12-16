@@ -95,31 +95,7 @@ class MainWindow(QMainWindow):
         self.load_lookups()
         self.load_cereals()
 
-    def load_cereals(self) -> None:
-        try:
-            cereals = self.api.get_cereals()
-        except httpx.HTTPError as error:
-            QMessageBox.critical(
-                self,
-                "API Error",
-                str(error)
-            )
-            return
-
-        self.table.setRowCount(len(cereals))
-
-        for row, cereal in enumerate(cereals):
-            for column, field in enumerate(self.COLUMNS):
-                value = cereal[field]
-                item = QTableWidgetItem(
-                    "" if value is None else str(value)
-                )
-                self.table.setItem(row, column, item)
-
-        self.statusBar().showMessage(
-            f"{len(cereals)} cereals loaded."
-        )
-
+    
     def on_cereal_selected(self) -> None:
         selected = self.table.selectedItems()
 

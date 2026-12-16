@@ -64,8 +64,19 @@ class ApiClient:
         response.raise_for_status()
 
 
-    def login(self, username: str, password: str) -> None:
-        self.auth = httpx.BasicAuth(username, password)
+    def login(self, username: str, password: str) -> dict:
+        auth = httpx.BasicAuth(username, password)
+
+        response = self.client.get(
+            "/auth/me",
+            auth=auth
+        )
+        response.raise_for_status()
+
+        user = response.json()
+        self.auth = auth
+
+        return user
 
     def logout(self) -> None:
         self.auth = None
