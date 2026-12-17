@@ -2,7 +2,8 @@ import httpx
 
 from frontend.Widgets.cereal_editor import CerealEditor
 from frontend.Widgets.login_dialog import LoginDialog
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThreadPool, Slot
+from frontend.Workers.worker import Worker
 from frontend.Widgets.cereal_details import CerealDetails
 from frontend.Widgets.filter_panel import FilterPanel
 from PySide6.QtWidgets import (
@@ -41,6 +42,11 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.api = api
+
+        self.thread_pool = QThreadPool(self)
+        self.loading_cereals = False
+        self.pending_params = None
+        self.details_request_id = 0
 
         self.manufacturers: list[dict] = []
         self.cereal_types: list[dict] = []
@@ -140,69 +146,177 @@ class MainWindow(QMainWindow):
 
     
     def on_cereal_selected(self) -> None:
-        selected = self.table.selectedItems()
+        self.details_request_id += 1
+        request_id = self.details_request_id
 
-        if not selected:
-            self.details.clear()
-            return
-
-        row = selected[0].row()
-        cereal_id = int(self.table.item(row, 0).text())
+        cereal_id = self.get_selected_cereal_id()
 
         self.details.clear()
 
+        if cereal_id is None:
+            return
+
+        self.statusBar().showMessage("Loading cereal details...")
+
+        self.run_worker(
+            self.fetch_cereal_details,
+            self.on_cereal_details_loaded,
+            self.on_loading_error,
+            cereal_id,
+            request_id
+        )
+
+
+    def fetch_cereal_details(
+        self,
+        cereal_id: int,
+        request_id: int
+    ) -> tuple:
         try:
             cereal = self.api.get_cereal(cereal_id)
-            self.details.set_cereal(cereal)
         except httpx.HTTPError as error:
+            return request_id, None, None, error
+
+        return request_id, cereal, cereal_id, None
+
+
+    @Slot(object)
+    def on_cereal_details_loaded(self, result) -> None:
+        request_id, cereal, cereal_id, error = result
+
+        if request_id != self.details_request_id:
+            return
+
+        if error is not None:
             self.statusBar().showMessage(str(error))
             return
 
+        self.details.set_cereal(cereal)
+
+        self.run_worker(
+            self.fetch_cereal_image,
+            self.on_cereal_image_loaded,
+            self.on_loading_error,
+            cereal_id,
+            request_id
+        )
+
+
+    def fetch_cereal_image(
+        self,
+        cereal_id: int,
+        request_id: int
+    ) -> tuple:
         try:
             image = self.api.get_image(cereal_id)
-            self.details.set_image(image)
         except httpx.HTTPStatusError as error:
-            if error.response.status_code != 404:
-                self.statusBar().showMessage(str(error))
+            if error.response.status_code == 404:
+                return request_id, None, None
 
-            self.details.set_image(None)
+            return request_id, None, error
         except httpx.HTTPError as error:
-            self.details.set_image(None)
+            return request_id, None, error
+
+        return request_id, image, None
+
+
+    @Slot(object)
+    def on_cereal_image_loaded(self, result) -> None:
+        request_id, image, error = result
+
+        if request_id != self.details_request_id:
+            return
+
+        self.details.set_image(image)
+
+        if error is not None:
             self.statusBar().showMessage(str(error))
+        else:
+            self.statusBar().showMessage("Cereal details loaded.")
+
+
+    def run_worker(
+        self,
+        function,
+        on_result,
+        on_error,
+        *args,
+        on_finished=None,
+        **kwargs
+    ) -> None:
+        worker = Worker(function, *args, **kwargs)
+
+        worker.signals.result.connect(
+            on_result,
+            Qt.ConnectionType.QueuedConnection
+        )
+
+        worker.signals.error.connect(
+            on_error,
+            Qt.ConnectionType.QueuedConnection
+        )
+
+        if on_finished is not None:
+            worker.signals.finished.connect(
+                on_finished,
+                Qt.ConnectionType.QueuedConnection
+            )
+
+        self.thread_pool.start(worker)
 
 
     def load_lookups(self) -> None:
-        try:
-            self.manufacturers = self.api.get_manufacturers()
-            self.cereal_types = self.api.get_cereal_types()
+        self.run_worker(
+            self.fetch_lookups,
+            self.on_lookups_loaded,
+            self.on_loading_error
+        )
 
-            self.filter_panel.set_manufacturers(
-                self.manufacturers
-            )
 
-            self.filter_panel.set_cereal_types(
-                self.cereal_types
-            )
-        except httpx.HTTPError as error:
-            QMessageBox.critical(
-                self,
-                "API Error",
-                str(error)
-            )
+    def fetch_lookups(self) -> tuple[list[dict], list[dict]]:
+        return (
+            self.api.get_manufacturers(),
+            self.api.get_cereal_types()
+        )
+
+
+    @Slot(object)
+    def on_lookups_loaded(self, result) -> None:
+        self.manufacturers, self.cereal_types = result
+
+        self.filter_panel.set_manufacturers(
+            self.manufacturers
+        )
+
+        self.filter_panel.set_cereal_types(
+            self.cereal_types
+        )
             
 
     def load_cereals(self, params: dict | None = None) -> None:
-        try:
-            cereals = self.api.get_cereals(params)
-        except httpx.HTTPError as error:
-            QMessageBox.critical(
-                self,
-                "API Error",
-                str(error)
-            )
+        if self.loading_cereals:
             return
 
-        self.current_params = params
+        self.loading_cereals = True
+        self.pending_params = params
+
+        self.filter_panel.setEnabled(False)
+        self.table.setEnabled(False)
+        self.statusBar().showMessage("Loading cereals...")
+
+        self.run_worker(
+            self.api.get_cereals,
+            self.on_cereals_loaded,
+            self.on_loading_error,
+            params,
+            on_finished=self.on_cereals_loading_finished
+        )
+
+
+    @Slot(object)
+    def on_cereals_loaded(self, cereals: list[dict]) -> None:
+        self.current_params = self.pending_params
+
         self.table.clearSelection()
         self.details.clear()
 
@@ -220,33 +334,73 @@ class MainWindow(QMainWindow):
             f"{len(cereals)} cereals loaded."
         )
 
+
+    @Slot()
+    def on_cereals_loading_finished(self) -> None:
+        self.loading_cereals = False
+        self.pending_params = None
+        self.filter_panel.setEnabled(True)
+        self.table.setEnabled(True)
+
+
+    @Slot(object)
+    def on_loading_error(self, error: Exception) -> None:
+        self.statusBar().showMessage("Loading failed.")
+
+        QMessageBox.critical(
+            self,
+            "API Error",
+            str(error)
+        )
+
     def on_login(self) -> None:
-        dialog = LoginDialog(self)
+        self.login_dialog = LoginDialog(self)
 
-        while dialog.exec() == QDialog.DialogCode.Accepted:
-            username, password = dialog.get_credentials()
+        self.login_dialog.login_requested.connect(
+            self.authenticate
+        )
 
-            try:
-                self.current_user = self.api.login(
-                    username, password
-                )
-            except httpx.HTTPStatusError as error:
-                if error.response.status_code == 401:
-                    dialog.show_error(
-                        "Invalid username or password."
-                    )
-                else:
-                    dialog.show_error(str(error))
+        self.login_dialog.exec()
+        self.login_dialog.deleteLater()
+        self.login_dialog = None
 
-                continue
-            except httpx.HTTPError as error:
-                dialog.show_error(str(error))
-                continue
 
-            dialog.password.clear()
-            self.update_action_states()
-            self.statusBar().showMessage("Login successful.")
-            break
+    @Slot(str, str)
+    def authenticate(self, username: str, password: str) -> None:
+        self.run_worker(
+            self.api.login,
+            self.on_login_success,
+            self.on_login_error,
+            username,
+            password
+        )
+
+
+    @Slot(object)
+    def on_login_success(self, user: dict) -> None:
+        self.current_user = user
+
+        self.login_dialog.password.clear()
+        self.login_dialog.set_loading(False)
+        self.login_dialog.accept()
+
+        self.update_action_states()
+        self.statusBar().showMessage("Login successful.")
+
+
+    @Slot(object)
+    def on_login_error(self, error: Exception) -> None:
+        self.login_dialog.set_loading(False)
+
+        if (
+            isinstance(error, httpx.HTTPStatusError)
+            and error.response.status_code == 401
+        ):
+            self.login_dialog.show_error(
+                "Invalid username or password."
+            )
+        else:
+            self.login_dialog.show_error(str(error))
 
 
     def on_logout(self) -> None:
@@ -415,3 +569,8 @@ class MainWindow(QMainWindow):
             "API Error",
             message
         )
+
+
+    def closeEvent(self, event) -> None:
+        self.thread_pool.waitForDone()
+        super().closeEvent(event)

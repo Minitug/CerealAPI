@@ -1,3 +1,4 @@
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -9,8 +10,13 @@ from PySide6.QtWidgets import (
 
 
 class LoginDialog(QDialog):
+
+    login_requested = Signal(str, str)
+
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.loading = False
 
         self.setWindowTitle("Login")
         self.setMinimumWidth(350)
@@ -49,7 +55,7 @@ class LoginDialog(QDialog):
         layout.addWidget(self.error_label)
         layout.addWidget(self.buttons)
 
-        self.buttons.accepted.connect(self.accept)
+        self.buttons.accepted.connect(self.request_login)
         self.buttons.rejected.connect(self.reject)
 
         self.username.textChanged.connect(
@@ -79,3 +85,30 @@ class LoginDialog(QDialog):
         self.error_label.setText(message)
         self.error_label.show()
         self.password.setFocus()
+
+
+    def set_loading(self, loading: bool) -> None:
+        self.loading = loading
+        self.username.setEnabled(not loading)
+        self.password.setEnabled(not loading)
+        self.buttons.setEnabled(not loading)
+
+        if loading:
+            self.error_label.hide()
+        else:
+            self.validate_input()
+
+
+    def reject(self) -> None:
+        if not self.loading:
+            super().reject()
+
+
+    def request_login(self) -> None:
+        if self.loading or not self.login_button.isEnabled():
+            return
+
+        username, password = self.get_credentials()
+
+        self.set_loading(True)
+        self.login_requested.emit(username, password)
