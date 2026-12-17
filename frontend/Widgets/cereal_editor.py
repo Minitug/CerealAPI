@@ -1,4 +1,5 @@
 from decimal import Decimal, InvalidOperation
+from PySide6.QtCore import Signal
 
 from PySide6.QtWidgets import (
     QDialog,
@@ -12,6 +13,9 @@ from PySide6.QtWidgets import (
 
 
 class CerealEditor(QDialog):
+
+    save_requested = Signal(dict)
+
     INTEGER_FIELDS = {
         "calories": "Calories",
         "protein": "Protein",
@@ -51,6 +55,8 @@ class CerealEditor(QDialog):
         parent=None
     ):
         super().__init__(parent)
+
+        self.loading = False
 
         self.setWindowTitle(
             "Create cereal" if cereal is None else "Edit cereal"
@@ -154,6 +160,10 @@ class CerealEditor(QDialog):
 
 
     def validate_input(self) -> None:
+
+        if self.loading:
+            return
+        
         try:
             data = self.get_data()
 
@@ -183,4 +193,29 @@ class CerealEditor(QDialog):
             )
             return
 
-        self.accept()
+        self.set_loading(True)
+        self.save_requested.emit(data)
+
+
+    def set_loading(self, loading: bool) -> None:
+        self.loading = loading
+
+        self.name.setEnabled(not loading)
+        self.manufacturer.setEnabled(not loading)
+        self.cereal_type.setEnabled(not loading)
+
+        for widget in self.fields.values():
+            widget.setEnabled(not loading)
+
+        self.buttons.setEnabled(not loading)
+
+        self.buttons.button(
+            QDialogButtonBox.StandardButton.Save
+        ).setText(
+            "Saving..." if loading else "Save"
+        )
+
+
+    def reject(self) -> None:
+        if not self.loading:
+            super().reject()

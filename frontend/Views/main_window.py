@@ -48,6 +48,12 @@ class MainWindow(QMainWindow):
         self.pending_params = None
         self.details_request_id = 0
 
+        self.editing_cereal = False
+        self.editing_cereal_id: int | None = None
+
+        self.deleting_cereal = False
+        self.deleting_cereal_name: str | None = None
+
         self.manufacturers: list[dict] = []
         self.cereal_types: list[dict] = []
         self.current_params: dict | None = None
@@ -302,6 +308,7 @@ class MainWindow(QMainWindow):
 
         self.filter_panel.setEnabled(False)
         self.table.setEnabled(False)
+        self.update_action_states()
         self.statusBar().showMessage("Loading cereals...")
 
         self.run_worker(
@@ -341,6 +348,7 @@ class MainWindow(QMainWindow):
         self.pending_params = None
         self.filter_panel.setEnabled(True)
         self.table.setEnabled(True)
+        self.update_action_states()
 
 
     @Slot(object)
@@ -418,9 +426,19 @@ class MainWindow(QMainWindow):
         self.login_button.setVisible(not authenticated)
         self.logout_button.setVisible(authenticated)
 
-        self.create_button.setEnabled(authenticated)
-        self.edit_button.setEnabled(authenticated and selected)
-        self.delete_button.setEnabled(authenticated and selected)
+        busy = self.editing_cereal or self.deleting_cereal
+
+        can_modify = (
+            authenticated
+            and not self.loading_cereals
+            and not busy
+        )
+
+        self.logout_button.setEnabled(not busy)
+
+        self.create_button.setEnabled(can_modify)
+        self.edit_button.setEnabled(can_modify and selected)
+        self.delete_button.setEnabled(can_modify and selected)
 
         if self.current_user is not None:
             username = self.current_user["username"]
@@ -441,70 +459,135 @@ class MainWindow(QMainWindow):
 
 
     def on_create(self) -> None:
-        dialog = CerealEditor(
+        self.editor_dialog = CerealEditor(
             self.manufacturers,
             self.cereal_types,
             parent=self
         )
 
-        while dialog.exec() == QDialog.DialogCode.Accepted:
-            try:
-                cereal = self.api.create_cereal(
-                    dialog.get_data()
-                )
-            except httpx.HTTPError as error:
-                self.show_api_error(error)
-                continue
+        self.editor_dialog.save_requested.connect(
+            self.create_cereal
+        )
 
-            self.load_cereals(self.current_params)
+        self.editor_dialog.exec()
+        self.editor_dialog.deleteLater()
+        self.editor_dialog = None
 
-            self.statusBar().showMessage(
-                f"Created {cereal['name']}."
-            )
-            break
+
+    @Slot(dict)
+    def create_cereal(self, data: dict) -> None:
+        self.run_worker(
+            self.api.create_cereal,
+            self.on_create_success,
+            self.on_save_error,
+            data
+        )
+
+
+    @Slot(object)
+    def on_create_success(self, cereal: dict) -> None:
+        self.editor_dialog.set_loading(False)
+        self.editor_dialog.accept()
+
+        self.load_cereals(self.current_params)
+
+        self.statusBar().showMessage(
+            f"Created {cereal['name']}."
+        )
+
+
+    @Slot(object)
+    def on_save_error(self, error: Exception) -> None:
+        self.show_api_error(error)
+        self.editor_dialog.set_loading(False)
 
 
     def on_edit(self) -> None:
         cereal_id = self.get_selected_cereal_id()
 
-        if cereal_id is None:
+        if cereal_id is None or self.editing_cereal:
             return
 
-        try:
-            cereal = self.api.get_cereal(cereal_id)
-        except httpx.HTTPError as error:
-            self.show_api_error(error)
-            return
+        self.editing_cereal = True
+        self.editing_cereal_id = cereal_id
 
-        dialog = CerealEditor(
+        self.filter_panel.setEnabled(False)
+        self.table.setEnabled(False)
+        self.update_action_states()
+
+        self.statusBar().showMessage("Loading cereal for editing...")
+
+        self.run_worker(
+            self.api.get_cereal,
+            self.on_edit_loaded,
+            self.on_edit_load_error,
+            cereal_id
+        )
+
+
+    @Slot(object)
+    def on_edit_loaded(self, cereal: dict) -> None:
+        self.editor_dialog = CerealEditor(
             self.manufacturers,
             self.cereal_types,
             cereal=cereal,
             parent=self
         )
 
-        while dialog.exec() == QDialog.DialogCode.Accepted:
-            try:
-                updated = self.api.update_cereal(
-                    cereal_id,
-                    dialog.get_data()
-                )
-            except httpx.HTTPError as error:
-                self.show_api_error(error)
-                continue
+        self.editor_dialog.save_requested.connect(
+            self.update_cereal
+        )
 
-            self.load_cereals(self.current_params)
+        self.editor_dialog.exec()
+        self.editor_dialog.deleteLater()
+        self.editor_dialog = None
 
-            self.statusBar().showMessage(
-                f"Updated {updated['name']}."
-            )
-            break
+        self.finish_editing()
+
+
+    @Slot(dict)
+    def update_cereal(self, data: dict) -> None:
+        self.run_worker(
+            self.api.update_cereal,
+            self.on_edit_success,
+            self.on_save_error,
+            self.editing_cereal_id,
+            data
+        )
+
+
+    @Slot(object)
+    def on_edit_success(self, cereal: dict) -> None:
+        self.editor_dialog.set_loading(False)
+        self.editor_dialog.accept()
+
+        self.load_cereals(self.current_params)
+
+        self.statusBar().showMessage(
+            f"Updated {cereal['name']}."
+        )
+
+
+    @Slot(object)
+    def on_edit_load_error(self, error: Exception) -> None:
+        self.show_api_error(error)
+        self.finish_editing()
+
+
+    def finish_editing(self) -> None:
+        self.editing_cereal = False
+        self.editing_cereal_id = None
+
+        self.filter_panel.setEnabled(not self.loading_cereals)
+        self.table.setEnabled(not self.loading_cereals)
+
+        self.update_action_states()
 
 
     def on_delete(self) -> None:
         cereal_id = self.get_selected_cereal_id()
 
-        if cereal_id is None:
+        if cereal_id is None or self.deleting_cereal:
             return
 
         row = self.table.selectedItems()[0].row()
@@ -522,17 +605,47 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            self.api.delete_cereal(cereal_id)
-        except httpx.HTTPError as error:
-            self.show_api_error(error)
-            return
+        self.deleting_cereal = True
+        self.deleting_cereal_name = name
+
+        self.filter_panel.setEnabled(False)
+        self.table.setEnabled(False)
+        self.update_action_states()
+
+        self.statusBar().showMessage(f"Deleting {name}...")
+
+        self.run_worker(
+            self.api.delete_cereal,
+            self.on_delete_success,
+            self.on_delete_error,
+            cereal_id
+        )
+
+
+    @Slot(object)
+    def on_delete_success(self, result) -> None:
+        name = self.deleting_cereal_name
 
         self.load_cereals(self.current_params)
+        self.finish_deleting()
 
-        self.statusBar().showMessage(
-            f"Deleted {name}."
-        )
+        self.statusBar().showMessage(f"Deleted {name}.")
+
+
+    @Slot(object)
+    def on_delete_error(self, error: Exception) -> None:
+        self.show_api_error(error)
+        self.finish_deleting()
+
+
+    def finish_deleting(self) -> None:
+        self.deleting_cereal = False
+        self.deleting_cereal_name = None
+
+        self.filter_panel.setEnabled(not self.loading_cereals)
+        self.table.setEnabled(not self.loading_cereals)
+
+        self.update_action_states()
 
 
     def show_api_error(self, error: httpx.HTTPError) -> None:
