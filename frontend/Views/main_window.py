@@ -1,8 +1,9 @@
 import httpx
+import time
 
 from frontend.Widgets.cereal_editor import CerealEditor
 from frontend.Widgets.login_dialog import LoginDialog
-from PySide6.QtCore import Qt, QThreadPool, Slot
+from PySide6.QtCore import Qt, QThreadPool, QTimer, Slot
 from frontend.Workers.worker import Worker
 from frontend.Widgets.cereal_details import CerealDetails
 from frontend.Widgets.filter_panel import FilterPanel
@@ -44,8 +45,17 @@ class MainWindow(QMainWindow):
         self.api = api
 
         self.thread_pool = QThreadPool(self)
+
+        self.closing = False
+
+        self.shutdown_timer = QTimer(self)
+        self.shutdown_timer.setInterval(100)
+        self.shutdown_timer.timeout.connect(self.check_shutdown)
+
+
         self.loading_cereals = False
         self.pending_params = None
+        self.pending_status_message: str | None = None
         self.details_request_id = 0
 
         self.editing_cereal = False
@@ -152,6 +162,9 @@ class MainWindow(QMainWindow):
 
     
     def on_cereal_selected(self) -> None:
+        if self.loading_cereals or self.closing:
+            return
+        
         self.details_request_id += 1
         request_id = self.details_request_id
 
@@ -180,7 +193,7 @@ class MainWindow(QMainWindow):
     ) -> tuple:
         try:
             cereal = self.api.get_cereal(cereal_id)
-        except httpx.HTTPError as error:
+        except Exception as error:
             return request_id, None, None, error
 
         return request_id, cereal, cereal_id, None
@@ -220,7 +233,7 @@ class MainWindow(QMainWindow):
                 return request_id, None, None
 
             return request_id, None, error
-        except httpx.HTTPError as error:
+        except Exception as error:
             return request_id, None, error
 
         return request_id, image, None
@@ -250,6 +263,9 @@ class MainWindow(QMainWindow):
         on_finished=None,
         **kwargs
     ) -> None:
+        if self.closing:
+            return
+        
         worker = Worker(function, *args, **kwargs)
 
         worker.signals.result.connect(
@@ -288,6 +304,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_lookups_loaded(self, result) -> None:
+        if self.closing:
+            return
+        
         self.manufacturers, self.cereal_types = result
 
         self.filter_panel.set_manufacturers(
@@ -297,17 +316,23 @@ class MainWindow(QMainWindow):
         self.filter_panel.set_cereal_types(
             self.cereal_types
         )
+
+        self.update_action_states()
             
 
-    def load_cereals(self, params: dict | None = None) -> None:
+    def load_cereals(
+        self,
+        params: dict | None = None,
+        success_message: str | None = None
+    ) -> None:
         if self.loading_cereals:
             return
 
         self.loading_cereals = True
+        self.details_request_id += 1
         self.pending_params = params
+        self.pending_status_message = success_message
 
-        self.filter_panel.setEnabled(False)
-        self.table.setEnabled(False)
         self.update_action_states()
         self.statusBar().showMessage("Loading cereals...")
 
@@ -322,7 +347,12 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_cereals_loaded(self, cereals: list[dict]) -> None:
+        if self.closing:
+            return
+
         self.current_params = self.pending_params
+        
+        self.details_request_id += 1
 
         self.table.clearSelection()
         self.details.clear()
@@ -337,22 +367,30 @@ class MainWindow(QMainWindow):
                 )
                 self.table.setItem(row, column, item)
 
-        self.statusBar().showMessage(
-            f"{len(cereals)} cereals loaded."
-        )
+        message = f"{len(cereals)} cereals loaded."
+
+        if self.pending_status_message is not None:
+            message = f"{self.pending_status_message} {message}"
+
+        self.statusBar().showMessage(message)
 
 
     @Slot()
     def on_cereals_loading_finished(self) -> None:
+        if self.closing:
+            return
+
         self.loading_cereals = False
         self.pending_params = None
-        self.filter_panel.setEnabled(True)
-        self.table.setEnabled(True)
+        self.pending_status_message = None
         self.update_action_states()
 
 
     @Slot(object)
     def on_loading_error(self, error: Exception) -> None:
+        if self.closing:
+            return
+
         self.statusBar().showMessage("Loading failed.")
 
         QMessageBox.critical(
@@ -423,22 +461,40 @@ class MainWindow(QMainWindow):
         authenticated = self.api.is_authenticated
         selected = bool(self.table.selectedItems())
 
+        busy = (
+            self.editing_cereal
+            or self.deleting_cereal
+        )
+
+        can_browse = not self.loading_cereals and not busy
+
+        lookups_available = bool(
+            self.manufacturers and self.cereal_types
+        )
+
+        can_modify = authenticated and can_browse
+
+        self.filter_panel.setEnabled(
+            can_browse and lookups_available
+        )
+
+        self.table.setEnabled(can_browse)
+
         self.login_button.setVisible(not authenticated)
         self.logout_button.setVisible(authenticated)
 
-        busy = self.editing_cereal or self.deleting_cereal
-
-        can_modify = (
-            authenticated
-            and not self.loading_cereals
-            and not busy
-        )
-
+        self.login_button.setEnabled(not busy)
         self.logout_button.setEnabled(not busy)
 
-        self.create_button.setEnabled(can_modify)
-        self.edit_button.setEnabled(can_modify and selected)
-        self.delete_button.setEnabled(can_modify and selected)
+        self.create_button.setEnabled(
+            can_modify and lookups_available
+        )
+        self.edit_button.setEnabled(
+            can_modify and selected and lookups_available
+        )
+        self.delete_button.setEnabled(
+            can_modify and selected
+        )
 
         if self.current_user is not None:
             username = self.current_user["username"]
@@ -489,10 +545,9 @@ class MainWindow(QMainWindow):
         self.editor_dialog.set_loading(False)
         self.editor_dialog.accept()
 
-        self.load_cereals(self.current_params)
-
-        self.statusBar().showMessage(
-            f"Created {cereal['name']}."
+        self.load_cereals(
+            self.current_params,
+            success_message=f"Created {cereal['name']}."
         )
 
 
@@ -511,8 +566,6 @@ class MainWindow(QMainWindow):
         self.editing_cereal = True
         self.editing_cereal_id = cereal_id
 
-        self.filter_panel.setEnabled(False)
-        self.table.setEnabled(False)
         self.update_action_states()
 
         self.statusBar().showMessage("Loading cereal for editing...")
@@ -527,6 +580,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_edit_loaded(self, cereal: dict) -> None:
+        if self.closing:
+            return
+        
         self.editor_dialog = CerealEditor(
             self.manufacturers,
             self.cereal_types,
@@ -561,15 +617,17 @@ class MainWindow(QMainWindow):
         self.editor_dialog.set_loading(False)
         self.editor_dialog.accept()
 
-        self.load_cereals(self.current_params)
-
-        self.statusBar().showMessage(
-            f"Updated {cereal['name']}."
+        self.load_cereals(
+            self.current_params,
+            success_message=f"Updated {cereal['name']}."
         )
 
 
     @Slot(object)
     def on_edit_load_error(self, error: Exception) -> None:
+        if self.closing:
+            return
+        
         self.show_api_error(error)
         self.finish_editing()
 
@@ -577,9 +635,6 @@ class MainWindow(QMainWindow):
     def finish_editing(self) -> None:
         self.editing_cereal = False
         self.editing_cereal_id = None
-
-        self.filter_panel.setEnabled(not self.loading_cereals)
-        self.table.setEnabled(not self.loading_cereals)
 
         self.update_action_states()
 
@@ -608,8 +663,6 @@ class MainWindow(QMainWindow):
         self.deleting_cereal = True
         self.deleting_cereal_name = name
 
-        self.filter_panel.setEnabled(False)
-        self.table.setEnabled(False)
         self.update_action_states()
 
         self.statusBar().showMessage(f"Deleting {name}...")
@@ -624,16 +677,24 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_delete_success(self, result) -> None:
+        if self.closing:
+            return
+
         name = self.deleting_cereal_name
 
-        self.load_cereals(self.current_params)
-        self.finish_deleting()
+        self.load_cereals(
+            self.current_params,
+            success_message=f"Deleted {name}."
+        )
 
-        self.statusBar().showMessage(f"Deleted {name}.")
+        self.finish_deleting()
 
 
     @Slot(object)
     def on_delete_error(self, error: Exception) -> None:
+        if self.closing:
+            return
+
         self.show_api_error(error)
         self.finish_deleting()
 
@@ -641,9 +702,6 @@ class MainWindow(QMainWindow):
     def finish_deleting(self) -> None:
         self.deleting_cereal = False
         self.deleting_cereal_name = None
-
-        self.filter_panel.setEnabled(not self.loading_cereals)
-        self.table.setEnabled(not self.loading_cereals)
 
         self.update_action_states()
 
@@ -685,5 +743,30 @@ class MainWindow(QMainWindow):
 
 
     def closeEvent(self, event) -> None:
-        self.thread_pool.waitForDone()
-        super().closeEvent(event)
+        if self.thread_pool.waitForDone(0):
+            self.closing = True
+            self.shutdown_timer.stop()
+            event.accept()
+            return
+
+        event.ignore()
+
+        if self.closing:
+            return
+
+        self.closing = True
+        self.details_request_id += 1
+
+        self.centralWidget().setEnabled(False)
+        self.statusBar().showMessage(
+            "Waiting for background operations to finish..."
+        )
+
+        self.shutdown_timer.start()
+
+
+    @Slot()
+    def check_shutdown(self) -> None:
+        if self.thread_pool.waitForDone(0):
+            self.shutdown_timer.stop()
+            self.close()
