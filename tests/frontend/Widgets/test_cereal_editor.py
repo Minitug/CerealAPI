@@ -187,20 +187,29 @@ def test_whitespace_trimmed(cereal_editor):
 def test_valid_input(cereal_editor, cereal, qtbot):
     cereal_editor.set_cereal(cereal)
 
+    cereal_editor.show()
+
     save_button = cereal_editor.buttons.button(
         QDialogButtonBox.StandardButton.Save
     )
 
-    with qtbot.waitSignal(
-        cereal_editor.accepted,
-        timeout=1000
-    ):
-        qtbot.mouseClick(
-            save_button,
-            Qt.MouseButton.LeftButton
-        )
+    try:
+        with qtbot.waitSignal(
+            cereal_editor.save_requested,
+            timeout=1000
+        ) as signal:
+            qtbot.mouseClick(
+                save_button,
+                Qt.MouseButton.LeftButton
+            )
 
-    assert cereal_editor.result() == QDialog.DialogCode.Accepted
+        assert signal.args == [cereal]
+        assert cereal_editor.loading
+        assert cereal_editor.isVisible()
+        assert not save_button.isEnabled()
+
+    finally:
+        cereal_editor.set_loading(False)
 
 
 @pytest.mark.parametrize("name", ["", "   "])
@@ -210,7 +219,7 @@ def test_missing_name(cereal_editor, qtbot, name):
     with patch(
         "frontend.Widgets.cereal_editor.QMessageBox.warning"
     ) as warning:
-        with qtbot.assertNotEmitted(cereal_editor.accepted):
+        with qtbot.assertNotEmitted(cereal_editor.save_requested):
             cereal_editor.validate_input()
 
     warning.assert_called_once_with(
@@ -234,7 +243,7 @@ def test_missing_lookup(cereal_editor, qtbot, field, message):
     with patch(
         "frontend.Widgets.cereal_editor.QMessageBox.warning"
     ) as warning:
-        with qtbot.assertNotEmitted(cereal_editor.accepted):
+        with qtbot.assertNotEmitted(cereal_editor.save_requested):
             cereal_editor.validate_input()
 
     warning.assert_called_once_with(
@@ -255,7 +264,7 @@ def test_invalid_integer(cereal_editor, qtbot, value):
     with patch(
         "frontend.Widgets.cereal_editor.QMessageBox.warning"
     ) as warning:
-        with qtbot.assertNotEmitted(cereal_editor.accepted):
+        with qtbot.assertNotEmitted(cereal_editor.save_requested):
             cereal_editor.validate_input()
 
     warning.assert_called_once()
@@ -269,7 +278,7 @@ def test_invalid_decimal(cereal_editor, qtbot, value):
     with patch(
         "frontend.Widgets.cereal_editor.QMessageBox.warning"
     ) as warning:
-        with qtbot.assertNotEmitted(cereal_editor.accepted):
+        with qtbot.assertNotEmitted(cereal_editor.save_requested):
             cereal_editor.validate_input()
 
     warning.assert_called_once()
@@ -286,7 +295,7 @@ def test_non_finite_decimal(cereal_editor, qtbot, value):
     with patch(
         "frontend.Widgets.cereal_editor.QMessageBox.warning"
     ) as warning:
-        with qtbot.assertNotEmitted(cereal_editor.accepted):
+        with qtbot.assertNotEmitted(cereal_editor.save_requested):
             cereal_editor.validate_input()
 
     warning.assert_called_once_with(
@@ -311,3 +320,63 @@ def test_cancel(cereal_editor, qtbot):
         )
 
     assert cereal_editor.result() == QDialog.DialogCode.Rejected
+
+
+def test_loading_disables_controls(cereal_editor):
+    cereal_editor.set_loading(True)
+
+    assert cereal_editor.loading
+    assert not cereal_editor.name.isEnabled()
+    assert not cereal_editor.manufacturer.isEnabled()
+    assert not cereal_editor.cereal_type.isEnabled()
+    assert not cereal_editor.buttons.isEnabled()
+
+    for widget in cereal_editor.fields.values():
+        assert not widget.isEnabled()
+
+    save_button = cereal_editor.buttons.button(
+        QDialogButtonBox.StandardButton.Save
+    )
+
+    assert save_button.text() == "Saving..."
+
+
+def test_loading_finished_restores_controls(cereal_editor):
+    cereal_editor.set_loading(True)
+    cereal_editor.set_loading(False)
+
+    assert not cereal_editor.loading
+    assert cereal_editor.name.isEnabled()
+    assert cereal_editor.manufacturer.isEnabled()
+    assert cereal_editor.cereal_type.isEnabled()
+    assert cereal_editor.buttons.isEnabled()
+
+    for widget in cereal_editor.fields.values():
+        assert widget.isEnabled()
+
+    save_button = cereal_editor.buttons.button(
+        QDialogButtonBox.StandardButton.Save
+    )
+
+    assert save_button.text() == "Save"
+
+
+def test_reject_while_loading(cereal_editor, qtbot):
+    cereal_editor.show()
+    cereal_editor.set_loading(True)
+
+    try:
+        with qtbot.assertNotEmitted(cereal_editor.rejected):
+            cereal_editor.reject()
+
+        assert cereal_editor.isVisible()
+    finally:
+        cereal_editor.set_loading(False)
+
+
+def test_duplicate_save_request(cereal_editor, cereal, qtbot):
+    cereal_editor.set_cereal(cereal)
+    cereal_editor.set_loading(True)
+
+    with qtbot.assertNotEmitted(cereal_editor.save_requested):
+        cereal_editor.validate_input()

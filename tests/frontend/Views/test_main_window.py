@@ -62,7 +62,20 @@ def api(cereal):
 def window(qtbot, api):
     widget = MainWindow(api)
     qtbot.addWidget(widget)
-    return widget
+
+    qtbot.waitUntil(
+        lambda: (
+            not widget.loading_cereals
+            and bool(widget.manufacturers)
+            and bool(widget.cereal_types)
+        ),
+        timeout=5000
+    )
+
+    yield widget
+
+    widget.closing = True
+    widget.thread_pool.waitForDone()
 
 
 def status_error(status_code, **kwargs):
@@ -124,22 +137,32 @@ def test_table_contents(window, cereal):
         )
 
 
-def test_nullable_table_value(window, api, cereal):
+def test_nullable_table_value(window, api, cereal, qtbot):
     api.get_cereals.return_value = [
         {**cereal, "sugars": None}
     ]
 
     window.load_cereals()
 
+    qtbot.waitUntil(
+        lambda: not window.loading_cereals,
+        timeout=5000
+    )
+
     column = list(MainWindow.COLUMNS).index("sugars")
 
     assert window.table.item(0, column).text() == ""
 
 
-def test_empty_table(window, api):
+def test_empty_table(window, api, qtbot):
     api.get_cereals.return_value = []
 
     window.load_cereals()
+
+    qtbot.waitUntil(
+        lambda: not window.loading_cereals,
+        timeout=5000
+    )
 
     assert window.table.rowCount() == 0
     assert (
@@ -161,13 +184,18 @@ def test_lookup_population(window, api):
     assert window.filter_panel.cereal_type.count() == 2
 
 
-def test_lookup_error(window, api):
+def test_lookup_error(window, api, qtbot):
     api.get_manufacturers.side_effect = (
         httpx.ConnectError("Connection failed")
     )
 
     with patch(f"{MODULE}.QMessageBox.critical") as critical:
         window.load_lookups()
+
+        qtbot.waitUntil(
+            lambda: critical.called,
+            timeout=5000
+        )
 
     critical.assert_called_once_with(
         window,
@@ -176,7 +204,7 @@ def test_lookup_error(window, api):
     )
 
 
-def test_load_filtered_cereals(window, api):
+def test_load_filtered_cereals(window, api, qtbot):
     params = {
         "fat_eq": "0",
         "sort": "rating",
@@ -185,17 +213,27 @@ def test_load_filtered_cereals(window, api):
 
     window.filter_panel.filters_applied.emit(params)
 
+    qtbot.waitUntil(
+        lambda: not window.loading_cereals,
+        timeout=5000
+    )
+
     api.get_cereals.assert_called_with(params)
     assert window.current_params == params
 
 
-def test_load_cereals_error(window, api):
+def test_load_cereals_error(window, api, qtbot):
     api.get_cereals.side_effect = (
         httpx.ConnectError("Connection failed")
     )
 
     with patch(f"{MODULE}.QMessageBox.critical") as critical:
         window.load_cereals({"fat_eq": "0"})
+
+        qtbot.waitUntil(
+            lambda: not window.loading_cereals,
+            timeout=5000
+        )
 
     critical.assert_called_once_with(
         window,
@@ -207,8 +245,14 @@ def test_load_cereals_error(window, api):
     assert window.current_params is None
 
 
-def test_select_cereal(window, api, cereal):
+def test_select_cereal(window, api, cereal, qtbot):
     window.table.selectRow(0)
+
+    qtbot.waitUntil(
+        lambda: window.statusBar().currentMessage()
+        == "Cereal details loaded.",
+        timeout=5000
+    )
 
     api.get_cereal.assert_called_once_with(1)
     api.get_image.assert_called_once_with(1)
@@ -216,8 +260,15 @@ def test_select_cereal(window, api, cereal):
     assert window.details.title.text() == cereal["name"]
 
 
-def test_clear_selection(window):
+def test_clear_selection(window, qtbot):
     window.table.selectRow(0)
+
+    qtbot.waitUntil(
+        lambda: window.statusBar().currentMessage()
+        == "Cereal details loaded.",
+        timeout=5000
+    )
+
     window.table.clearSelection()
 
     assert window.details.title.text() == "Select a cereal"
@@ -232,50 +283,56 @@ def test_selected_cereal_id(window):
     assert window.get_selected_cereal_id() == 1
 
 
-def test_cereal_details_error(window, api):
+def test_cereal_details_error(window, api, qtbot):
     api.get_cereal.side_effect = (
         httpx.ConnectError("Details unavailable")
     )
 
     window.table.selectRow(0)
 
-    assert (
-        window.statusBar().currentMessage()
-        == "Details unavailable"
+    qtbot.waitUntil(
+        lambda: window.statusBar().currentMessage()
+        == "Details unavailable",
+        timeout=5000
     )
 
     api.get_image.assert_not_called()
 
 
 @pytest.mark.parametrize("status_code", [404, 500])
-def test_image_http_error(window, api, status_code):
+def test_image_http_error(window, api, status_code, qtbot):
     api.get_image.side_effect = status_error(status_code)
 
     window.table.selectRow(0)
 
-    assert window.details.image.text() == "No image available"
-
     expected = (
-        "1 cereals loaded."
+        "Cereal details loaded."
         if status_code == 404
         else f"HTTP {status_code}"
     )
 
-    assert window.statusBar().currentMessage() == expected
+    qtbot.waitUntil(
+        lambda: window.statusBar().currentMessage() == expected,
+        timeout=5000
+    )
+
+    assert window.details.image.text() == "No image available"
 
 
-def test_image_connection_error(window, api):
+def test_image_connection_error(window, api, qtbot):
     api.get_image.side_effect = (
         httpx.ConnectError("Image unavailable")
     )
 
     window.table.selectRow(0)
 
-    assert window.details.image.text() == "No image available"
-    assert (
-        window.statusBar().currentMessage()
-        == "Image unavailable"
+    qtbot.waitUntil(
+        lambda: window.statusBar().currentMessage()
+        == "Image unavailable",
+        timeout=5000
     )
+
+    assert window.details.image.text() == "No image available"
 
 
 @pytest.mark.parametrize(
@@ -309,7 +366,7 @@ def test_action_states(window, api, authenticated, selected):
     )
 
 
-def test_login_success(window, api):
+def test_login_success(window, api, qtbot):
     user = {"user_id": 1, "username": "admin"}
 
     def login(username, password):
@@ -320,15 +377,21 @@ def test_login_success(window, api):
 
     with patch(f"{MODULE}.LoginDialog") as dialog_class:
         dialog = dialog_class.return_value
-        dialog.exec.return_value = QDialog.DialogCode.Accepted
-        dialog.get_credentials.return_value = (
-            "admin", "password"
-        )
+
+        def exec_dialog():
+            submit_login = dialog.login_requested.connect.call_args.args[0]
+            submit_login("admin", "password")
+            qtbot.waitUntil(lambda: dialog.accept.called, timeout=5000)
+            return QDialog.DialogCode.Accepted
+
+        dialog.exec.side_effect = exec_dialog
 
         window.on_login()
 
     api.login.assert_called_once_with("admin", "password")
     dialog.password.clear.assert_called_once_with()
+    dialog.set_loading.assert_called_once_with(False)
+    dialog.accept.assert_called_once_with()
 
     assert window.current_user == user
     assert window.auth_label.text() == "Logged in as admin"
@@ -367,24 +430,27 @@ def test_login_cancelled(window, api):
         )
     ]
 )
-def test_login_error(window, api, error, message):
+def test_login_error(window, api, qtbot, error, message):
     api.login.side_effect = error
 
     with patch(f"{MODULE}.LoginDialog") as dialog_class:
         dialog = dialog_class.return_value
 
-        dialog.exec.side_effect = [
-            QDialog.DialogCode.Accepted,
-            QDialog.DialogCode.Rejected
-        ]
 
-        dialog.get_credentials.return_value = (
-            "admin", "password"
-        )
+        def exec_dialog():
+            submit_login = dialog.login_requested.connect.call_args.args[0]
+            submit_login("admin", "password")
+            qtbot.waitUntil(lambda: dialog.show_error.called, timeout=5000)
+            return QDialog.DialogCode.Rejected
+
+        dialog.exec.side_effect = exec_dialog
 
         window.on_login()
 
+    api.login.assert_called_once_with("admin", "password")
     dialog.show_error.assert_called_once_with(message)
+    dialog.set_loading.assert_called_once_with(False)
+    dialog.accept.assert_not_called()
 
     assert window.current_user is None
     assert not window.create_button.isEnabled()
@@ -408,7 +474,7 @@ def test_logout(window, api):
     assert window.statusBar().currentMessage() == "Logged out."
 
 
-def test_create_cereal(window, api, cereal):
+def test_create_cereal(window, api, qtbot):
     authenticate(window, api)
 
     data = {"name": "New cereal"}
@@ -416,13 +482,22 @@ def test_create_cereal(window, api, cereal):
 
     params = {"sort": "rating", "order": "desc"}
     window.load_cereals(params)
+    qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+    api.get_cereals.reset_mock()
 
     with patch(f"{MODULE}.CerealEditor") as editor_class:
         editor = editor_class.return_value
-        editor.exec.return_value = QDialog.DialogCode.Accepted
-        editor.get_data.return_value = data
+
+        def exec_editor():
+            submit_save = editor.save_requested.connect.call_args.args[0]
+            submit_save(data)
+            qtbot.waitUntil(lambda: editor.accept.called, timeout=5000)
+            return QDialog.DialogCode.Accepted
+
+        editor.exec.side_effect = exec_editor
 
         window.on_create()
+        qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
 
     editor_class.assert_called_once_with(
         window.manufacturers,
@@ -431,10 +506,12 @@ def test_create_cereal(window, api, cereal):
     )
 
     api.create_cereal.assert_called_once_with(data)
-    api.get_cereals.assert_called_with(params)
+    editor.set_loading.assert_called_once_with(False)
+    editor.accept.assert_called_once_with()
+    api.get_cereals.assert_called_once_with(params)
 
     assert window.statusBar().currentMessage() == (
-        "Created New cereal."
+        "Created New cereal. 1 cereals loaded."
     )
 
 
@@ -451,7 +528,7 @@ def test_create_cancelled(window, api):
     api.create_cereal.assert_not_called()
 
 
-def test_create_error(window, api):
+def test_create_error(window, api, qtbot):
     authenticate(window, api)
 
     api.create_cereal.side_effect = status_error(
@@ -465,15 +542,21 @@ def test_create_error(window, api):
     ):
         editor = editor_class.return_value
 
-        editor.exec.side_effect = [
-            QDialog.DialogCode.Accepted,
-            QDialog.DialogCode.Rejected
-        ]
+        data = {"name": "Duplicate"}
 
-        editor.get_data.return_value = {"name": "Duplicate"}
+        def exec_editor():
+            submit_save = editor.save_requested.connect.call_args.args[0]
+            submit_save(data)
+            qtbot.waitUntil(lambda: warning.called, timeout=5000)
+            return QDialog.DialogCode.Rejected
+
+        editor.exec.side_effect = exec_editor
 
         window.on_create()
 
+    api.create_cereal.assert_called_once_with(data)
+    editor.set_loading.assert_called_once_with(False)
+    editor.accept.assert_not_called()
     warning.assert_called_once_with(
         window,
         "API Error",
@@ -481,19 +564,30 @@ def test_create_error(window, api):
     )
 
 
-def test_edit_cereal(window, api, cereal):
+def test_edit_cereal(window, api, cereal, qtbot):
     authenticate(window, api)
     window.table.selectRow(0)
 
     data = {"name": "Updated cereal"}
     api.update_cereal.return_value = data
+    api.get_cereals.reset_mock()
 
     with patch(f"{MODULE}.CerealEditor") as editor_class:
         editor = editor_class.return_value
-        editor.exec.return_value = QDialog.DialogCode.Accepted
-        editor.get_data.return_value = data
+
+        def exec_editor():
+            submit_save = editor.save_requested.connect.call_args.args[0]
+            submit_save(data)
+            qtbot.waitUntil(lambda: editor.accept.called, timeout=5000)
+            return QDialog.DialogCode.Accepted
+
+        editor.exec.side_effect = exec_editor
 
         window.on_edit()
+        qtbot.waitUntil(
+            lambda: not window.editing_cereal and not window.loading_cereals,
+            timeout=5000
+        )
 
     editor_class.assert_called_once_with(
         window.manufacturers,
@@ -503,10 +597,12 @@ def test_edit_cereal(window, api, cereal):
     )
 
     api.update_cereal.assert_called_once_with(1, data)
-    api.get_cereals.assert_called_with(None)
+    editor.set_loading.assert_called_once_with(False)
+    editor.accept.assert_called_once_with()
+    api.get_cereals.assert_called_once_with(None)
 
     assert window.statusBar().currentMessage() == (
-        "Updated Updated cereal."
+        "Updated Updated cereal. 1 cereals loaded."
     )
 
 
@@ -517,7 +613,7 @@ def test_edit_without_selection(window, api):
     api.update_cereal.assert_not_called()
 
 
-def test_edit_cancelled(window, api):
+def test_edit_cancelled(window, api, qtbot):
     authenticate(window, api)
     window.table.selectRow(0)
 
@@ -527,11 +623,13 @@ def test_edit_cancelled(window, api):
         )
 
         window.on_edit()
+        qtbot.waitUntil(lambda: not window.editing_cereal, timeout=5000)
 
+    editor_class.return_value.exec.assert_called_once_with()
     api.update_cereal.assert_not_called()
 
 
-def test_edit_lookup_error(window, api):
+def test_edit_lookup_error(window, api, qtbot):
     authenticate(window, api)
     window.table.selectRow(0)
 
@@ -542,6 +640,7 @@ def test_edit_lookup_error(window, api):
 
     with patch(f"{MODULE}.QMessageBox.warning") as warning:
         window.on_edit()
+        qtbot.waitUntil(lambda: not window.editing_cereal, timeout=5000)
 
     warning.assert_called_once_with(
         window,
@@ -552,7 +651,7 @@ def test_edit_lookup_error(window, api):
     api.update_cereal.assert_not_called()
 
 
-def test_update_error(window, api):
+def test_update_error(window, api, qtbot):
     authenticate(window, api)
     window.table.selectRow(0)
 
@@ -567,15 +666,22 @@ def test_update_error(window, api):
     ):
         editor = editor_class.return_value
 
-        editor.exec.side_effect = [
-            QDialog.DialogCode.Accepted,
-            QDialog.DialogCode.Rejected
-        ]
+        data = {"name": "Duplicate"}
 
-        editor.get_data.return_value = {"name": "Duplicate"}
+        def exec_editor():
+            submit_save = editor.save_requested.connect.call_args.args[0]
+            submit_save(data)
+            qtbot.waitUntil(lambda: warning.called, timeout=5000)
+            return QDialog.DialogCode.Rejected
+
+        editor.exec.side_effect = exec_editor
 
         window.on_edit()
+        qtbot.waitUntil(lambda: not window.editing_cereal, timeout=5000)
 
+    api.update_cereal.assert_called_once_with(1, data)
+    editor.set_loading.assert_called_once_with(False)
+    editor.accept.assert_not_called()
     warning.assert_called_once_with(
         window,
         "API Error",
@@ -583,7 +689,7 @@ def test_update_error(window, api):
     )
 
 
-def test_delete_cereal(window, api):
+def test_delete_cereal(window, api, qtbot):
     authenticate(window, api)
     window.table.selectRow(0)
 
@@ -594,12 +700,16 @@ def test_delete_cereal(window, api):
         return_value=QMessageBox.StandardButton.Yes
     ):
         window.on_delete()
+        qtbot.waitUntil(
+            lambda: not window.deleting_cereal and not window.loading_cereals,
+            timeout=5000
+        )
 
     api.delete_cereal.assert_called_once_with(1)
 
     assert window.table.rowCount() == 0
     assert window.statusBar().currentMessage() == (
-        "Deleted 100% Bran."
+        "Deleted 100% Bran. 0 cereals loaded."
     )
 
 
@@ -622,7 +732,7 @@ def test_delete_without_selection(window, api):
     api.delete_cereal.assert_not_called()
 
 
-def test_delete_error(window, api):
+def test_delete_error(window, api, qtbot):
     authenticate(window, api)
     window.table.selectRow(0)
 
@@ -639,7 +749,9 @@ def test_delete_error(window, api):
         patch(f"{MODULE}.QMessageBox.warning") as warning
     ):
         window.on_delete()
+        qtbot.waitUntil(lambda: not window.deleting_cereal, timeout=5000)
 
+    api.delete_cereal.assert_called_once_with(1)
     warning.assert_called_once_with(
         window,
         "API Error",
