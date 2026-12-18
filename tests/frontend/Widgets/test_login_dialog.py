@@ -106,20 +106,22 @@ def test_retry_after_error(login_dialog):
     assert login_dialog.error_label.isHidden()
 
 
-def test_accept_login(login_dialog, qtbot):
+def test_request_login(login_dialog, qtbot):
     login_dialog.username.setText("admin")
     login_dialog.password.setText("password")
 
     with qtbot.waitSignal(
-        login_dialog.accepted,
+        login_dialog.login_requested,
         timeout=1000
-    ):
+    ) as blocker:
         qtbot.mouseClick(
             login_dialog.login_button,
             Qt.MouseButton.LeftButton
         )
 
-    assert login_dialog.result() == QDialog.DialogCode.Accepted
+    assert blocker.args == ["admin", "password"]
+    assert login_dialog.loading
+    assert login_dialog.isVisible()
 
 
 def test_reject_login(login_dialog, qtbot):
@@ -140,10 +142,52 @@ def test_reject_login(login_dialog, qtbot):
 
 
 def test_disabled_login(login_dialog, qtbot):
-    with qtbot.assertNotEmitted(login_dialog.accepted):
+    with qtbot.assertNotEmitted(login_dialog.login_requested):
         qtbot.mouseClick(
             login_dialog.login_button,
             Qt.MouseButton.LeftButton
         )
 
+    assert not login_dialog.loading
     assert login_dialog.isVisible()
+
+
+def test_loading_disables_controls(login_dialog):
+    login_dialog.set_loading(True)
+
+    assert login_dialog.loading
+    assert not login_dialog.username.isEnabled()
+    assert not login_dialog.password.isEnabled()
+    assert not login_dialog.buttons.isEnabled()
+
+
+def test_loading_finished_restores_controls(login_dialog):
+    login_dialog.username.setText("admin")
+    login_dialog.password.setText("password")
+
+    login_dialog.set_loading(True)
+    login_dialog.set_loading(False)
+
+    assert not login_dialog.loading
+    assert login_dialog.username.isEnabled()
+    assert login_dialog.password.isEnabled()
+    assert login_dialog.buttons.isEnabled()
+    assert login_dialog.login_button.isEnabled()
+
+
+def test_reject_while_loading(login_dialog, qtbot):
+    login_dialog.set_loading(True)
+
+    with qtbot.assertNotEmitted(login_dialog.rejected):
+        login_dialog.reject()
+
+    assert login_dialog.isVisible()
+
+
+def test_duplicate_login_request(login_dialog, qtbot):
+    login_dialog.username.setText("admin")
+    login_dialog.password.setText("password")
+    login_dialog.set_loading(True)
+
+    with qtbot.assertNotEmitted(login_dialog.login_requested):
+        login_dialog.request_login()
