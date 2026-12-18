@@ -305,6 +305,64 @@ def test_non_finite_decimal(cereal_editor, qtbot, value):
     )
 
 
+def test_reports_all_invalid_fields_before_saving(cereal_editor, qtbot):
+    cereal_editor.name.setText("x" * 151)
+    cereal_editor.fields["calories"].setText("-1")
+    cereal_editor.fields["shelf"].setText("4")
+    cereal_editor.fields["cups"].setText("0")
+    cereal_editor.fields["fiber"].setText("abc")
+    cereal_editor.show()
+
+    with patch(
+        "frontend.Widgets.cereal_editor.QMessageBox.warning"
+    ) as warning:
+        with qtbot.assertNotEmitted(cereal_editor.save_requested):
+            cereal_editor.validate_input()
+
+    warning.assert_called_once_with(
+        cereal_editor,
+        "Invalid input",
+        "Name must be at most 150 characters.\n"
+        "Calories must be zero or greater.\n"
+        "Shelf must be between 1 and 3.\n"
+        "Fiber must be a number.\n"
+        "Cups must be greater than zero."
+    )
+    assert cereal_editor.focusWidget() is cereal_editor.name
+    assert not cereal_editor.loading
+    assert cereal_editor.name.property("invalid")
+    assert cereal_editor.fields["calories"].property("invalid")
+    assert cereal_editor.fields["shelf"].property("invalid")
+    assert cereal_editor.fields["fiber"].property("invalid")
+    assert cereal_editor.fields["cups"].property("invalid")
+    assert not cereal_editor.fields["protein"].property("invalid")
+
+    cereal_editor.name.setText("x" * 150)
+    with patch("frontend.Widgets.cereal_editor.QMessageBox.warning"):
+        with qtbot.assertNotEmitted(cereal_editor.save_requested):
+            cereal_editor.validate_input()
+
+    assert not cereal_editor.name.property("invalid")
+    assert cereal_editor.fields["calories"].property("invalid")
+    assert cereal_editor.focusWidget() is cereal_editor.fields["calories"]
+
+    cereal_editor.fields["calories"].setText("0")
+    cereal_editor.fields["shelf"].setText("3")
+    cereal_editor.fields["cups"].setText("0.01")
+    cereal_editor.fields["fiber"].setText("0")
+
+    with qtbot.waitSignal(cereal_editor.save_requested, timeout=1000) as signal:
+        cereal_editor.validate_input()
+
+    assert signal.args[0]["calories"] == 0
+    assert signal.args[0]["shelf"] == 3
+    assert signal.args[0]["cups"] == "0.01"
+    assert signal.args[0]["carbohydrates"] is None
+    assert not any(
+        widget.property("invalid") for widget in cereal_editor.fields.values()
+    )
+
+
 def test_cancel(cereal_editor, qtbot):
     cancel_button = cereal_editor.buttons.button(
         QDialogButtonBox.StandardButton.Cancel
