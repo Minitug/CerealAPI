@@ -677,8 +677,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_save_error(self, error: Exception) -> None:
-        self.show_api_error(error)
+        self.note_connection_error(error)
         self.editor_dialog.set_loading(False)
+        self.editor_dialog.show_save_errors(self.get_api_errors(error))
 
 
     def on_edit(self) -> None:
@@ -830,36 +831,50 @@ class MainWindow(QMainWindow):
         self.update_action_states()
 
 
-    def show_api_error(self, error: httpx.HTTPError) -> None:
-        self.note_connection_error(error)
-        message = str(error)
-
+    def get_api_errors(self, error: Exception) -> list[tuple[str, str]]:
         if isinstance(error, httpx.HTTPStatusError):
             try:
                 detail = error.response.json().get("detail")
 
                 if isinstance(detail, str):
-                    message = detail
+                    return [("", detail)]
 
                 elif isinstance(detail, list):
                     messages = []
 
                     for item in detail:
+                        if not isinstance(item, dict):
+                            continue
+
+                        location = item.get("loc")
+                        if not isinstance(location, (list, tuple)):
+                            location = ()
+
                         field = ".".join(
                             str(part)
-                            for part in item.get("loc", [])
+                            for part in location
                             if part != "body"
                         )
 
                         messages.append(
-                            f"{field}: {item.get('msg', 'Invalid value')}"
+                            (field, str(item.get("msg", "Invalid value")))
                         )
 
-                    message = "\n".join(messages)
+                    if messages:
+                        return messages
 
             except (ValueError, AttributeError):
                 pass
 
+        return [("", str(error))]
+
+
+    def show_api_error(self, error: httpx.HTTPError) -> None:
+        self.note_connection_error(error)
+        message = "\n".join(
+            f"{field}: {message}" if field else message
+            for field, message in self.get_api_errors(error)
+        )
         QMessageBox.warning(
             self,
             "API Error",

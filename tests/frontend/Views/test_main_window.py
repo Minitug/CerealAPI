@@ -750,10 +750,7 @@ def test_create_error(window, api, qtbot):
         json={"detail": "Cereal already exists."}
     )
 
-    with (
-        patch(f"{MODULE}.CerealEditor") as editor_class,
-        patch(f"{MODULE}.QMessageBox.warning") as warning
-    ):
+    with patch(f"{MODULE}.CerealEditor") as editor_class:
         editor = editor_class.return_value
 
         data = {"name": "Duplicate"}
@@ -761,7 +758,7 @@ def test_create_error(window, api, qtbot):
         def exec_editor():
             submit_save = editor.save_requested.connect.call_args.args[0]
             submit_save(data)
-            qtbot.waitUntil(lambda: warning.called, timeout=5000)
+            qtbot.waitUntil(lambda: editor.show_save_errors.called, timeout=5000)
             return QDialog.DialogCode.Rejected
 
         editor.exec.side_effect = exec_editor
@@ -771,10 +768,8 @@ def test_create_error(window, api, qtbot):
     api.create_cereal.assert_called_once_with(data)
     editor.set_loading.assert_called_once_with(False)
     editor.accept.assert_not_called()
-    warning.assert_called_once_with(
-        window,
-        "API Error",
-        "Cereal already exists."
+    editor.show_save_errors.assert_called_once_with(
+        [("", "Cereal already exists.")]
     )
 
 
@@ -870,14 +865,13 @@ def test_update_error(window, api, qtbot):
     window.table.selectRow(0)
 
     api.update_cereal.side_effect = status_error(
-        409,
-        json={"detail": "Cereal already exists."}
+        422,
+        json={"detail": [
+            {"loc": ["body", "name"], "msg": "Choose a different name."}
+        ]}
     )
 
-    with (
-        patch(f"{MODULE}.CerealEditor") as editor_class,
-        patch(f"{MODULE}.QMessageBox.warning") as warning
-    ):
+    with patch(f"{MODULE}.CerealEditor") as editor_class:
         editor = editor_class.return_value
 
         data = {"name": "Duplicate"}
@@ -885,7 +879,7 @@ def test_update_error(window, api, qtbot):
         def exec_editor():
             submit_save = editor.save_requested.connect.call_args.args[0]
             submit_save(data)
-            qtbot.waitUntil(lambda: warning.called, timeout=5000)
+            qtbot.waitUntil(lambda: editor.show_save_errors.called, timeout=5000)
             return QDialog.DialogCode.Rejected
 
         editor.exec.side_effect = exec_editor
@@ -896,10 +890,8 @@ def test_update_error(window, api, qtbot):
     api.update_cereal.assert_called_once_with(1, data)
     editor.set_loading.assert_called_once_with(False)
     editor.accept.assert_not_called()
-    warning.assert_called_once_with(
-        window,
-        "API Error",
-        "Cereal already exists."
+    editor.show_save_errors.assert_called_once_with(
+        [("name", "Choose a different name.")]
     )
 
 

@@ -1,14 +1,16 @@
 from decimal import Decimal, InvalidOperation
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 
 from PySide6.QtWidgets import (
     QDialog,
     QVBoxLayout,
     QFormLayout,
+    QLabel,
     QLineEdit,
     QComboBox,
     QDialogButtonBox,
-    QMessageBox
+    QMessageBox,
+    QWidget
 )
 
 
@@ -108,6 +110,11 @@ class CerealEditor(QDialog):
         )
 
         layout = QVBoxLayout(self)
+        self.save_error = QLabel()
+        self.save_error.setTextFormat(Qt.TextFormat.PlainText)
+        self.save_error.setWordWrap(True)
+        self.save_error.hide()
+        layout.addWidget(self.save_error)
         layout.addLayout(form)
         layout.addWidget(self.buttons)
 
@@ -198,6 +205,7 @@ class CerealEditor(QDialog):
         if self.loading:
             return
 
+        self.save_error.hide()
         errors = []
         name = self.name.text().strip()
         if not name:
@@ -216,14 +224,7 @@ class CerealEditor(QDialog):
             except ValueError as error:
                 errors.append((widget, str(error)))
 
-        invalid_widgets = {widget for widget, _ in errors}
-        for widget in (self.name, self.manufacturer, self.cereal_type, *self.fields.values()):
-            invalid = widget in invalid_widgets
-            if bool(widget.property("invalid")) != invalid:
-                widget.setProperty("invalid", invalid)
-                widget.style().unpolish(widget)
-                widget.style().polish(widget)
-                widget.update()
+        self.highlight_invalid_fields({widget for widget, _ in errors})
 
         if errors:
             QMessageBox.warning(
@@ -237,6 +238,42 @@ class CerealEditor(QDialog):
         data = self.get_data()
         self.set_loading(True)
         self.save_requested.emit(data)
+
+
+    def show_save_errors(self, errors: list[tuple[str, str]]) -> None:
+        fields = {
+            "name": self.name,
+            "manufacturer_id": self.manufacturer,
+            "cereal_type_id": self.cereal_type,
+            **self.fields
+        }
+        labels = {
+            "name": "Name",
+            "manufacturer_id": "Manufacturer",
+            "cereal_type_id": "Type",
+            **self.INTEGER_FIELDS,
+            **self.DECIMAL_FIELDS
+        }
+        self.save_error.setText("\n".join(
+            f"{labels.get(field, field)}: {message}" if field else message
+            for field, message in errors
+        ))
+        self.save_error.show()
+        invalid_widgets = [fields[field] for field, _ in errors if field in fields]
+        self.highlight_invalid_fields(set(invalid_widgets))
+        if invalid_widgets:
+            invalid_widgets[0].setFocus()
+
+
+    def highlight_invalid_fields(self, invalid_widgets: set[QWidget]) -> None:
+        widgets = (self.name, self.manufacturer, self.cereal_type, *self.fields.values())
+        for widget in widgets:
+            invalid = widget in invalid_widgets
+            if bool(widget.property("invalid")) != invalid:
+                widget.setProperty("invalid", invalid)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+                widget.update()
 
 
     def set_loading(self, loading: bool) -> None:

@@ -363,6 +363,34 @@ def test_reports_all_invalid_fields_before_saving(cereal_editor, qtbot):
     )
 
 
+def test_server_save_errors_preserve_input_and_highlight_fields(cereal_editor, qtbot):
+    cereal_editor.name.setText("Entered name")
+    cereal_editor.fields["fiber"].setText("1.234")
+    cereal_editor.show()
+
+    cereal_editor.show_save_errors([
+        ("fiber", "Use at most two decimal places."),
+        ("", "Please check your input.")
+    ])
+
+    assert cereal_editor.save_error.isVisible()
+    assert cereal_editor.save_error.text() == (
+        "Fiber: Use at most two decimal places.\nPlease check your input."
+    )
+    assert cereal_editor.fields["fiber"].property("invalid")
+    assert not cereal_editor.name.property("invalid")
+    assert cereal_editor.focusWidget() is cereal_editor.fields["fiber"]
+    assert cereal_editor.name.text() == "Entered name"
+    assert cereal_editor.fields["fiber"].text() == "1.234"
+
+    cereal_editor.fields["fiber"].setText("1.23")
+    with qtbot.waitSignal(cereal_editor.save_requested, timeout=1000):
+        cereal_editor.validate_input()
+
+    assert cereal_editor.save_error.isHidden()
+    assert not cereal_editor.fields["fiber"].property("invalid")
+
+
 def test_cancel(cereal_editor, qtbot):
     cancel_button = cereal_editor.buttons.button(
         QDialogButtonBox.StandardButton.Cancel
