@@ -68,6 +68,7 @@ def window(qtbot, api):
     qtbot.waitUntil(
         lambda: (
             not widget.loading_cereals
+            and not widget.checking_backend
             and bool(widget.manufacturers)
             and bool(widget.cereal_types)
         ),
@@ -186,24 +187,114 @@ def test_lookup_population(window, api):
     assert window.filter_panel.cereal_type.count() == 2
 
 
-def test_lookup_error(window, api, qtbot):
-    api.get_manufacturers.side_effect = (
-        httpx.ConnectError("Connection failed")
-    )
+def test_retry_lookups_after_startup_failure(api, qtbot):
+    api.get_manufacturers.side_effect = httpx.ConnectError("Connection failed")
+    api.get_cereals.side_effect = httpx.ConnectError("Connection failed")
 
-    with patch(f"{MODULE}.QMessageBox.critical") as critical:
+    with patch(f"{MODULE}.QMessageBox.critical"):
+        window = MainWindow(api)
+        qtbot.addWidget(window)
+        qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+
+    authenticate(window, api)
+
+    retry = window.retry_loading_button
+    qtbot.waitUntil(
+        lambda: not retry.isHidden() and retry.isEnabled(),
+        timeout=5000
+    )
+    assert retry.isEnabled()
+    assert "Connection failed" in retry.toolTip()
+    assert window.table.isEnabled()
+    assert window.table.rowCount() == 0
+    assert not window.filter_panel.isEnabled()
+    assert not window.create_button.isEnabled()
+
+    api.get_manufacturers.side_effect = httpx.ConnectError("Still offline")
+    with patch(f"{MODULE}.QMessageBox.critical"):
+        retry.click()
+        qtbot.waitUntil(retry.isEnabled, timeout=5000)
+    assert not retry.isHidden()
+    assert "Still offline" in retry.toolTip()
+
+    retry_started = Event()
+    release_retry = Event()
+
+    def get_manufacturers():
+        retry_started.set()
+        release_retry.wait()
+        return api.get_manufacturers.return_value
+
+    api.get_manufacturers.reset_mock()
+    api.get_manufacturers.side_effect = get_manufacturers
+    api.get_cereals.reset_mock()
+    api.get_cereals.side_effect = None
+
+    try:
+        retry.click()
+        qtbot.waitUntil(retry_started.is_set, timeout=5000)
+        assert not retry.isEnabled()
+        retry.click()
         window.load_lookups()
+    finally:
+        release_retry.set()
 
-        qtbot.waitUntil(
-            lambda: critical.called,
-            timeout=5000
-        )
-
-    critical.assert_called_once_with(
-        window,
-        "API Error",
-        "Connection failed"
+    qtbot.waitUntil(
+        lambda: retry.isHidden() and not window.loading_cereals,
+        timeout=5000
     )
+    qtbot.waitUntil(lambda: window.thread_pool.waitForDone(0), timeout=5000)
+    api.get_manufacturers.assert_called_once_with()
+    api.get_cereal_types.assert_called_once_with()
+    api.get_cereals.assert_called_once_with(None)
+    assert window.table.rowCount() == 1
+    assert window.filter_panel.isEnabled()
+    assert window.create_button.isEnabled()
+
+
+def test_backend_health_recovery_leaves_failed_load_available(window, api, qtbot):
+    assert window.backend_status.accessibleName() == "Backend reachable"
+    api.check_health.reset_mock()
+    api.get_cereals.reset_mock()
+    api.get_cereals.side_effect = httpx.ConnectError("Connection failed")
+
+    with patch(f"{MODULE}.QMessageBox.critical"):
+        window.load_cereals()
+        qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+
+    assert window.backend_status.accessibleName() == "Backend unavailable"
+    assert window.health_timer.isActive()
+
+    api.check_health.side_effect = httpx.ConnectError("Still offline")
+    window.health_timer.timeout.emit()
+    qtbot.waitUntil(window.health_timer.isActive, timeout=5000)
+
+    probe_started = Event()
+    release_probe = Event()
+
+    def check_health():
+        probe_started.set()
+        release_probe.wait()
+
+    api.check_health.reset_mock()
+    api.check_health.side_effect = check_health
+
+    try:
+        window.health_timer.timeout.emit()
+        qtbot.waitUntil(probe_started.is_set, timeout=5000)
+        assert not window.health_timer.isActive()
+        window.check_backend()
+    finally:
+        release_probe.set()
+
+    qtbot.waitUntil(lambda: not window.checking_backend, timeout=5000)
+    qtbot.waitUntil(lambda: window.thread_pool.waitForDone(0), timeout=5000)
+    api.check_health.assert_called_once_with()
+    api.get_cereals.assert_called_once_with(None)
+    assert window.backend_status.accessibleName() == "Backend reachable"
+    assert not window.health_timer.isActive()
+    assert not window.retry_loading_button.isHidden()
+    assert window.table.rowCount() == 1
 
 
 def test_load_filtered_cereals(window, api, qtbot):
@@ -224,13 +315,21 @@ def test_load_filtered_cereals(window, api, qtbot):
     assert window.current_params == params
 
 
-def test_load_cereals_error(window, api, qtbot):
+@pytest.mark.parametrize(
+    "params,success_message",
+    [(None, None), ({"fat_eq": "0"}, "Created New cereal.")]
+)
+def test_retry_cereal_load_after_error(window, api, qtbot, params, success_message):
+    previous_params = {"sort": "name", "order": "asc"}
+    window.load_cereals(previous_params)
+    qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+
     api.get_cereals.side_effect = (
         httpx.ConnectError("Connection failed")
     )
 
     with patch(f"{MODULE}.QMessageBox.critical") as critical:
-        window.load_cereals({"fat_eq": "0"})
+        window.load_cereals(params, success_message)
 
         qtbot.waitUntil(
             lambda: not window.loading_cereals,
@@ -244,7 +343,32 @@ def test_load_cereals_error(window, api, qtbot):
     )
 
     assert window.table.rowCount() == 1
-    assert window.current_params is None
+    assert window.current_params == previous_params
+    message = "Could not refresh the cereal list."
+    if success_message is not None:
+        message = f"{success_message} {message}"
+    assert window.statusBar().currentMessage() == message
+
+    retry = window.retry_loading_button
+    assert not retry.isHidden()
+    assert retry.isEnabled()
+    api.get_manufacturers.reset_mock()
+    api.get_cereals.reset_mock()
+    api.get_cereals.side_effect = None
+    api.get_cereals.return_value = []
+
+    retry.click()
+    qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+
+    api.get_manufacturers.assert_not_called()
+    api.get_cereals.assert_called_once_with(params)
+    assert window.current_params == params
+    assert window.table.rowCount() == 0
+    assert retry.isHidden()
+    message = "0 cereals loaded."
+    if success_message is not None:
+        message = f"{success_message} {message}"
+    assert window.statusBar().currentMessage() == message
 
 
 def test_loading_cereals_blocks_duplicate_refresh(window, api, qtbot):
@@ -626,10 +750,7 @@ def test_create_error(window, api, qtbot):
         json={"detail": "Cereal already exists."}
     )
 
-    with (
-        patch(f"{MODULE}.CerealEditor") as editor_class,
-        patch(f"{MODULE}.QMessageBox.warning") as warning
-    ):
+    with patch(f"{MODULE}.CerealEditor") as editor_class:
         editor = editor_class.return_value
 
         data = {"name": "Duplicate"}
@@ -637,7 +758,7 @@ def test_create_error(window, api, qtbot):
         def exec_editor():
             submit_save = editor.save_requested.connect.call_args.args[0]
             submit_save(data)
-            qtbot.waitUntil(lambda: warning.called, timeout=5000)
+            qtbot.waitUntil(lambda: editor.show_save_errors.called, timeout=5000)
             return QDialog.DialogCode.Rejected
 
         editor.exec.side_effect = exec_editor
@@ -647,10 +768,8 @@ def test_create_error(window, api, qtbot):
     api.create_cereal.assert_called_once_with(data)
     editor.set_loading.assert_called_once_with(False)
     editor.accept.assert_not_called()
-    warning.assert_called_once_with(
-        window,
-        "API Error",
-        "Cereal already exists."
+    editor.show_save_errors.assert_called_once_with(
+        [("", "Cereal already exists.")]
     )
 
 
@@ -746,14 +865,13 @@ def test_update_error(window, api, qtbot):
     window.table.selectRow(0)
 
     api.update_cereal.side_effect = status_error(
-        409,
-        json={"detail": "Cereal already exists."}
+        422,
+        json={"detail": [
+            {"loc": ["body", "name"], "msg": "Choose a different name."}
+        ]}
     )
 
-    with (
-        patch(f"{MODULE}.CerealEditor") as editor_class,
-        patch(f"{MODULE}.QMessageBox.warning") as warning
-    ):
+    with patch(f"{MODULE}.CerealEditor") as editor_class:
         editor = editor_class.return_value
 
         data = {"name": "Duplicate"}
@@ -761,7 +879,7 @@ def test_update_error(window, api, qtbot):
         def exec_editor():
             submit_save = editor.save_requested.connect.call_args.args[0]
             submit_save(data)
-            qtbot.waitUntil(lambda: warning.called, timeout=5000)
+            qtbot.waitUntil(lambda: editor.show_save_errors.called, timeout=5000)
             return QDialog.DialogCode.Rejected
 
         editor.exec.side_effect = exec_editor
@@ -772,10 +890,8 @@ def test_update_error(window, api, qtbot):
     api.update_cereal.assert_called_once_with(1, data)
     editor.set_loading.assert_called_once_with(False)
     editor.accept.assert_not_called()
-    warning.assert_called_once_with(
-        window,
-        "API Error",
-        "Cereal already exists."
+    editor.show_save_errors.assert_called_once_with(
+        [("name", "Choose a different name.")]
     )
 
 
@@ -920,12 +1036,15 @@ def test_close_waits_for_background_worker(window, api, qtbot):
 
     api.get_cereals.side_effect = get_cereals
     window.show()
+    window.note_connection_error(httpx.ConnectError("Connection failed"))
+    assert window.health_timer.isActive()
 
     try:
         window.load_cereals()
         qtbot.waitUntil(worker_started.is_set, timeout=5000)
 
         assert not window.close()
+        assert not window.health_timer.isActive()
         assert window.isVisible()
         assert not window.centralWidget().isEnabled()
         assert window.statusBar().currentMessage() == (

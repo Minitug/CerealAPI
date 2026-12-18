@@ -52,8 +52,17 @@ class MainWindow(QMainWindow):
         self.shutdown_timer.setInterval(100)
         self.shutdown_timer.timeout.connect(self.check_shutdown)
 
+        self.checking_backend = False
+        self.health_timer = QTimer(self)
+        self.health_timer.setSingleShot(True)
+        self.health_timer.setInterval(2000)
+        self.health_timer.timeout.connect(self.check_backend)
 
+
+        self.loading_lookups = False
+        self.lookup_error: str | None = None
         self.loading_cereals = False
+        self.failed_cereal_load: tuple[dict | None, str | None] | None = None
         self.pending_params = None
         self.pending_status_message: str | None = None
         self.details_request_id = 0
@@ -117,6 +126,14 @@ class MainWindow(QMainWindow):
         self.edit_button = QPushButton("Edit cereal")
         self.delete_button = QPushButton("Delete cereal")
 
+        self.retry_loading_button = QPushButton("Retry loading")
+        self.retry_loading_button.clicked.connect(self.retry_loading)
+        self.backend_status = QLabel()
+        self.set_backend_status("Checking backend", "#777777")
+        self.statusBar().addPermanentWidget(self.backend_status)
+        self.statusBar().addPermanentWidget(self.retry_loading_button)
+        self.retry_loading_button.hide()
+
         toolbar = QHBoxLayout()
         toolbar.addWidget(self.create_button)
         toolbar.addWidget(self.edit_button)
@@ -159,6 +176,7 @@ class MainWindow(QMainWindow):
 
         self.load_lookups()
         self.load_cereals()
+        self.check_backend()
 
     
     def on_cereal_selected(self) -> None:
@@ -207,6 +225,7 @@ class MainWindow(QMainWindow):
             return
 
         if error is not None:
+            self.note_connection_error(error)
             self.statusBar().showMessage(str(error))
             return
 
@@ -249,6 +268,7 @@ class MainWindow(QMainWindow):
         self.details.set_image(image)
 
         if error is not None:
+            self.note_connection_error(error)
             self.statusBar().showMessage(str(error))
         else:
             self.statusBar().showMessage("Cereal details loaded.")
@@ -287,11 +307,74 @@ class MainWindow(QMainWindow):
         self.thread_pool.start(worker)
 
 
+    def set_backend_status(self, message: str, colour: str) -> None:
+        self.backend_status.setText(
+            f'<span style="color: {colour}">●</span> {message}'
+        )
+        self.backend_status.setAccessibleName(message)
+
+
+    def check_backend(self) -> None:
+        if self.closing or self.checking_backend:
+            return
+
+        self.health_timer.stop()
+        self.checking_backend = True
+        self.run_worker(
+            self.api.check_health,
+            self.on_backend_reachable,
+            self.on_backend_unavailable
+        )
+
+
+    @Slot(object)
+    def on_backend_reachable(self, result) -> None:
+        self.checking_backend = False
+        if not self.closing:
+            self.set_backend_status("Backend reachable", "#22863a")
+
+
+    @Slot(object)
+    def on_backend_unavailable(self, error: Exception) -> None:
+        self.checking_backend = False
+        self.mark_backend_unavailable()
+
+
+    def mark_backend_unavailable(self) -> None:
+        if self.closing:
+            return
+
+        self.set_backend_status("Backend unavailable", "#c62828")
+        if not self.checking_backend and not self.health_timer.isActive():
+            self.health_timer.start()
+
+
+    def note_connection_error(self, error: Exception) -> None:
+        if isinstance(error, (httpx.NetworkError, httpx.TimeoutException)):
+            self.mark_backend_unavailable()
+
+
+    def retry_loading(self) -> None:
+        if self.closing or self.loading_lookups or self.loading_cereals:
+            return
+
+        if self.lookup_error is not None:
+            self.load_lookups()
+        if self.failed_cereal_load is not None:
+            params, success_message = self.failed_cereal_load
+            self.load_cereals(params, success_message)
+
+
     def load_lookups(self) -> None:
+        if self.loading_lookups or self.closing:
+            return
+
+        self.loading_lookups = True
+        self.update_action_states()
         self.run_worker(
             self.fetch_lookups,
             self.on_lookups_loaded,
-            self.on_loading_error
+            self.on_lookups_error
         )
 
 
@@ -317,6 +400,20 @@ class MainWindow(QMainWindow):
             self.cereal_types
         )
 
+        self.loading_lookups = False
+        self.lookup_error = None
+        self.update_action_states()
+
+
+    @Slot(object)
+    def on_lookups_error(self, error: Exception) -> None:
+        if self.closing:
+            return
+
+        self.loading_lookups = False
+        self.lookup_error = f"Could not load manufacturers and cereal types: {error}"
+        self.note_connection_error(error)
+        self.statusBar().showMessage(self.lookup_error)
         self.update_action_states()
             
 
@@ -325,7 +422,7 @@ class MainWindow(QMainWindow):
         params: dict | None = None,
         success_message: str | None = None
     ) -> None:
-        if self.loading_cereals:
+        if self.loading_cereals or self.closing:
             return
 
         self.loading_cereals = True
@@ -339,7 +436,7 @@ class MainWindow(QMainWindow):
         self.run_worker(
             self.api.get_cereals,
             self.on_cereals_loaded,
-            self.on_loading_error,
+            self.on_cereals_load_error,
             params,
             on_finished=self.on_cereals_loading_finished
         )
@@ -351,6 +448,7 @@ class MainWindow(QMainWindow):
             return
 
         self.current_params = self.pending_params
+        self.failed_cereal_load = None
         
         self.details_request_id += 1
 
@@ -387,10 +485,27 @@ class MainWindow(QMainWindow):
 
 
     @Slot(object)
+    def on_cereals_load_error(self, error: Exception) -> None:
+        if self.closing:
+            return
+
+        self.failed_cereal_load = self.pending_params, self.pending_status_message
+        self.note_connection_error(error)
+        message = "Could not refresh the cereal list."
+        if self.pending_status_message is not None:
+            message = f"{self.pending_status_message} {message}"
+
+        self.statusBar().showMessage(message)
+        self.update_action_states()
+        QMessageBox.critical(self, "API Error", str(error))
+
+
+    @Slot(object)
     def on_loading_error(self, error: Exception) -> None:
         if self.closing:
             return
 
+        self.note_connection_error(error)
         self.statusBar().showMessage("Loading failed.")
 
         QMessageBox.critical(
@@ -436,6 +551,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_login_error(self, error: Exception) -> None:
+        self.note_connection_error(error)
         self.login_dialog.set_loading(False)
 
         if (
@@ -458,6 +574,14 @@ class MainWindow(QMainWindow):
 
 
     def update_action_states(self) -> None:
+        self.retry_loading_button.setVisible(
+            self.lookup_error is not None or self.failed_cereal_load is not None
+        )
+        self.retry_loading_button.setEnabled(
+            not self.closing and not self.loading_lookups and not self.loading_cereals
+        )
+        self.retry_loading_button.setToolTip(self.lookup_error or "")
+
         authenticated = self.api.is_authenticated
         selected = bool(self.table.selectedItems())
 
@@ -553,8 +677,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_save_error(self, error: Exception) -> None:
-        self.show_api_error(error)
+        self.note_connection_error(error)
         self.editor_dialog.set_loading(False)
+        self.editor_dialog.show_save_errors(self.get_api_errors(error))
 
 
     def on_edit(self) -> None:
@@ -706,35 +831,50 @@ class MainWindow(QMainWindow):
         self.update_action_states()
 
 
-    def show_api_error(self, error: httpx.HTTPError) -> None:
-        message = str(error)
-
+    def get_api_errors(self, error: Exception) -> list[tuple[str, str]]:
         if isinstance(error, httpx.HTTPStatusError):
             try:
                 detail = error.response.json().get("detail")
 
                 if isinstance(detail, str):
-                    message = detail
+                    return [("", detail)]
 
                 elif isinstance(detail, list):
                     messages = []
 
                     for item in detail:
+                        if not isinstance(item, dict):
+                            continue
+
+                        location = item.get("loc")
+                        if not isinstance(location, (list, tuple)):
+                            location = ()
+
                         field = ".".join(
                             str(part)
-                            for part in item.get("loc", [])
+                            for part in location
                             if part != "body"
                         )
 
                         messages.append(
-                            f"{field}: {item.get('msg', 'Invalid value')}"
+                            (field, str(item.get("msg", "Invalid value")))
                         )
 
-                    message = "\n".join(messages)
+                    if messages:
+                        return messages
 
             except (ValueError, AttributeError):
                 pass
 
+        return [("", str(error))]
+
+
+    def show_api_error(self, error: httpx.HTTPError) -> None:
+        self.note_connection_error(error)
+        message = "\n".join(
+            f"{field}: {message}" if field else message
+            for field, message in self.get_api_errors(error)
+        )
         QMessageBox.warning(
             self,
             "API Error",
@@ -743,6 +883,7 @@ class MainWindow(QMainWindow):
 
 
     def closeEvent(self, event) -> None:
+        self.health_timer.stop()
         if self.thread_pool.waitForDone(0):
             self.closing = True
             self.shutdown_timer.stop()

@@ -1,14 +1,16 @@
 from decimal import Decimal, InvalidOperation
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 
 from PySide6.QtWidgets import (
     QDialog,
     QVBoxLayout,
     QFormLayout,
+    QLabel,
     QLineEdit,
     QComboBox,
     QDialogButtonBox,
-    QMessageBox
+    QMessageBox,
+    QWidget
 )
 
 
@@ -108,8 +110,18 @@ class CerealEditor(QDialog):
         )
 
         layout = QVBoxLayout(self)
+        self.save_error = QLabel()
+        self.save_error.setTextFormat(Qt.TextFormat.PlainText)
+        self.save_error.setWordWrap(True)
+        self.save_error.hide()
+        layout.addWidget(self.save_error)
         layout.addLayout(form)
         layout.addWidget(self.buttons)
+
+        self.setStyleSheet(
+            'QLineEdit[invalid="true"], QComboBox[invalid="true"] {'
+            ' border: 2px solid #c62828; }'
+        )
 
         self.buttons.accepted.connect(self.validate_input)
         self.buttons.rejected.connect(self.reject)
@@ -147,54 +159,121 @@ class CerealEditor(QDialog):
         }
 
         for field, widget in self.fields.items():
-            value = widget.text().strip()
-
-            if not value and field in self.NULLABLE_FIELDS:
-                data[field] = None
-            elif field in self.INTEGER_FIELDS:
-                data[field] = int(value)
-            else:
-                data[field] = value
+            data[field] = self.read_numeric_field(field, widget)
 
         return data
 
 
-    def validate_input(self) -> None:
+    def read_numeric_field(self, field: str, widget: QLineEdit):
+        value = widget.text().strip()
+        if not value and field in self.NULLABLE_FIELDS:
+            return None
 
+        if field in self.INTEGER_FIELDS:
+            try:
+                return int(value)
+            except ValueError:
+                raise ValueError(
+                    f"{self.INTEGER_FIELDS[field]} must be a whole number."
+                ) from None
+
+        return value
+
+
+    def validate_numeric_field(self, field: str, widget: QLineEdit) -> None:
+        value = self.read_numeric_field(field, widget)
+        if value is None:
+            return
+
+        label = self.INTEGER_FIELDS.get(field) or self.DECIMAL_FIELDS[field]
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            raise ValueError(f"{label} must be a number.") from None
+
+        if not number.is_finite():
+            raise ValueError(f"{label} must be finite.")
+        if field == "shelf" and not 1 <= number <= 3:
+            raise ValueError("Shelf must be between 1 and 3.")
+        if field in ("weight", "cups") and number <= 0:
+            raise ValueError(f"{label} must be greater than zero.")
+        if number < 0:
+            raise ValueError(f"{label} must be zero or greater.")
+
+
+    def validate_input(self) -> None:
         if self.loading:
             return
-        
-        try:
-            data = self.get_data()
 
-            if not data["name"]:
-                raise ValueError("Name is required.")
+        self.save_error.hide()
+        errors = []
+        name = self.name.text().strip()
+        if not name:
+            errors.append((self.name, "Name is required."))
+        elif len(name) > 150:
+            errors.append((self.name, "Name must be at most 150 characters."))
 
-            if data["manufacturer_id"] is None:
-                raise ValueError("Select a manufacturer.")
+        if self.manufacturer.currentData() is None:
+            errors.append((self.manufacturer, "Select a manufacturer."))
+        if self.cereal_type.currentData() is None:
+            errors.append((self.cereal_type, "Select a cereal type."))
 
-            if data["cereal_type_id"] is None:
-                raise ValueError("Select a cereal type.")
+        for field, widget in self.fields.items():
+            try:
+                self.validate_numeric_field(field, widget)
+            except ValueError as error:
+                errors.append((widget, str(error)))
 
-            for field in self.DECIMAL_FIELDS:
-                value = data[field]
+        self.highlight_invalid_fields({widget for widget, _ in errors})
 
-                if value is not None:
-                    if not Decimal(value).is_finite():
-                        raise ValueError(
-                            f"{self.DECIMAL_FIELDS[field]} must be finite."
-                        )
-
-        except (ValueError, InvalidOperation) as error:
+        if errors:
             QMessageBox.warning(
                 self,
                 "Invalid input",
-                str(error) or "Enter valid numeric values."
+                "\n".join(message for _, message in errors)
             )
+            errors[0][0].setFocus()
             return
 
+        data = self.get_data()
         self.set_loading(True)
         self.save_requested.emit(data)
+
+
+    def show_save_errors(self, errors: list[tuple[str, str]]) -> None:
+        fields = {
+            "name": self.name,
+            "manufacturer_id": self.manufacturer,
+            "cereal_type_id": self.cereal_type,
+            **self.fields
+        }
+        labels = {
+            "name": "Name",
+            "manufacturer_id": "Manufacturer",
+            "cereal_type_id": "Type",
+            **self.INTEGER_FIELDS,
+            **self.DECIMAL_FIELDS
+        }
+        self.save_error.setText("\n".join(
+            f"{labels.get(field, field)}: {message}" if field else message
+            for field, message in errors
+        ))
+        self.save_error.show()
+        invalid_widgets = [fields[field] for field, _ in errors if field in fields]
+        self.highlight_invalid_fields(set(invalid_widgets))
+        if invalid_widgets:
+            invalid_widgets[0].setFocus()
+
+
+    def highlight_invalid_fields(self, invalid_widgets: set[QWidget]) -> None:
+        widgets = (self.name, self.manufacturer, self.cereal_type, *self.fields.values())
+        for widget in widgets:
+            invalid = widget in invalid_widgets
+            if bool(widget.property("invalid")) != invalid:
+                widget.setProperty("invalid", invalid)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+                widget.update()
 
 
     def set_loading(self, loading: bool) -> None:

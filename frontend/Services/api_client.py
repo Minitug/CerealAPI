@@ -12,6 +12,10 @@ class ApiClient:
         )
         self.auth: httpx.BasicAuth | None = None
 
+    def check_health(self) -> None:
+        response = self.client.get("/health", timeout=1.0)
+        response.raise_for_status()
+
     def get_cereals(self, params: dict | None = None) -> list[dict]:
         response = self.client.get("/cereals", params=params)
         response.raise_for_status()
