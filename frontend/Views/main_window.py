@@ -54,7 +54,9 @@ class MainWindow(QMainWindow):
 
 
         self.loading_lookups = False
+        self.lookup_error: str | None = None
         self.loading_cereals = False
+        self.failed_cereal_load: tuple[dict | None, str | None] | None = None
         self.pending_params = None
         self.pending_status_message: str | None = None
         self.details_request_id = 0
@@ -118,10 +120,10 @@ class MainWindow(QMainWindow):
         self.edit_button = QPushButton("Edit cereal")
         self.delete_button = QPushButton("Delete cereal")
 
-        self.retry_lookups_button = QPushButton("Retry lookups")
-        self.retry_lookups_button.clicked.connect(self.load_lookups)
-        self.statusBar().addPermanentWidget(self.retry_lookups_button)
-        self.retry_lookups_button.hide()
+        self.retry_loading_button = QPushButton("Retry loading")
+        self.retry_loading_button.clicked.connect(self.retry_loading)
+        self.statusBar().addPermanentWidget(self.retry_loading_button)
+        self.retry_loading_button.hide()
 
         toolbar = QHBoxLayout()
         toolbar.addWidget(self.create_button)
@@ -293,12 +295,23 @@ class MainWindow(QMainWindow):
         self.thread_pool.start(worker)
 
 
+    def retry_loading(self) -> None:
+        if self.closing or self.loading_lookups or self.loading_cereals:
+            return
+
+        if self.lookup_error is not None:
+            self.load_lookups()
+        if self.failed_cereal_load is not None:
+            params, success_message = self.failed_cereal_load
+            self.load_cereals(params, success_message)
+
+
     def load_lookups(self) -> None:
         if self.loading_lookups or self.closing:
             return
 
         self.loading_lookups = True
-        self.retry_lookups_button.setEnabled(False)
+        self.update_action_states()
         self.run_worker(
             self.fetch_lookups,
             self.on_lookups_loaded,
@@ -329,7 +342,7 @@ class MainWindow(QMainWindow):
         )
 
         self.loading_lookups = False
-        self.retry_lookups_button.hide()
+        self.lookup_error = None
         self.update_action_states()
 
 
@@ -339,11 +352,9 @@ class MainWindow(QMainWindow):
             return
 
         self.loading_lookups = False
-        message = f"Could not load manufacturers and cereal types: {error}"
-        self.statusBar().showMessage(message)
-        self.retry_lookups_button.setToolTip(message)
-        self.retry_lookups_button.setEnabled(True)
-        self.retry_lookups_button.show()
+        self.lookup_error = f"Could not load manufacturers and cereal types: {error}"
+        self.statusBar().showMessage(self.lookup_error)
+        self.update_action_states()
             
 
     def load_cereals(
@@ -351,7 +362,7 @@ class MainWindow(QMainWindow):
         params: dict | None = None,
         success_message: str | None = None
     ) -> None:
-        if self.loading_cereals:
+        if self.loading_cereals or self.closing:
             return
 
         self.loading_cereals = True
@@ -365,7 +376,7 @@ class MainWindow(QMainWindow):
         self.run_worker(
             self.api.get_cereals,
             self.on_cereals_loaded,
-            self.on_loading_error,
+            self.on_cereals_load_error,
             params,
             on_finished=self.on_cereals_loading_finished
         )
@@ -377,6 +388,7 @@ class MainWindow(QMainWindow):
             return
 
         self.current_params = self.pending_params
+        self.failed_cereal_load = None
         
         self.details_request_id += 1
 
@@ -410,6 +422,21 @@ class MainWindow(QMainWindow):
         self.pending_params = None
         self.pending_status_message = None
         self.update_action_states()
+
+
+    @Slot(object)
+    def on_cereals_load_error(self, error: Exception) -> None:
+        if self.closing:
+            return
+
+        self.failed_cereal_load = self.pending_params, self.pending_status_message
+        message = "Could not refresh the cereal list."
+        if self.pending_status_message is not None:
+            message = f"{self.pending_status_message} {message}"
+
+        self.statusBar().showMessage(message)
+        self.update_action_states()
+        QMessageBox.critical(self, "API Error", str(error))
 
 
     @Slot(object)
@@ -484,6 +511,14 @@ class MainWindow(QMainWindow):
 
 
     def update_action_states(self) -> None:
+        self.retry_loading_button.setVisible(
+            self.lookup_error is not None or self.failed_cereal_load is not None
+        )
+        self.retry_loading_button.setEnabled(
+            not self.closing and not self.loading_lookups and not self.loading_cereals
+        )
+        self.retry_loading_button.setToolTip(self.lookup_error or "")
+
         authenticated = self.api.is_authenticated
         selected = bool(self.table.selectedItems())
 
