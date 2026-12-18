@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         self.shutdown_timer.timeout.connect(self.check_shutdown)
 
 
+        self.loading_lookups = False
         self.loading_cereals = False
         self.pending_params = None
         self.pending_status_message: str | None = None
@@ -116,6 +117,11 @@ class MainWindow(QMainWindow):
         self.create_button = QPushButton("Create cereal")
         self.edit_button = QPushButton("Edit cereal")
         self.delete_button = QPushButton("Delete cereal")
+
+        self.retry_lookups_button = QPushButton("Retry lookups")
+        self.retry_lookups_button.clicked.connect(self.load_lookups)
+        self.statusBar().addPermanentWidget(self.retry_lookups_button)
+        self.retry_lookups_button.hide()
 
         toolbar = QHBoxLayout()
         toolbar.addWidget(self.create_button)
@@ -288,10 +294,15 @@ class MainWindow(QMainWindow):
 
 
     def load_lookups(self) -> None:
+        if self.loading_lookups or self.closing:
+            return
+
+        self.loading_lookups = True
+        self.retry_lookups_button.setEnabled(False)
         self.run_worker(
             self.fetch_lookups,
             self.on_lookups_loaded,
-            self.on_loading_error
+            self.on_lookups_error
         )
 
 
@@ -317,7 +328,22 @@ class MainWindow(QMainWindow):
             self.cereal_types
         )
 
+        self.loading_lookups = False
+        self.retry_lookups_button.hide()
         self.update_action_states()
+
+
+    @Slot(object)
+    def on_lookups_error(self, error: Exception) -> None:
+        if self.closing:
+            return
+
+        self.loading_lookups = False
+        message = f"Could not load manufacturers and cereal types: {error}"
+        self.statusBar().showMessage(message)
+        self.retry_lookups_button.setToolTip(message)
+        self.retry_lookups_button.setEnabled(True)
+        self.retry_lookups_button.show()
             
 
     def load_cereals(

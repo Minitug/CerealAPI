@@ -186,24 +186,55 @@ def test_lookup_population(window, api):
     assert window.filter_panel.cereal_type.count() == 2
 
 
-def test_lookup_error(window, api, qtbot):
-    api.get_manufacturers.side_effect = (
-        httpx.ConnectError("Connection failed")
-    )
+def test_retry_lookups_after_startup_failure(api, qtbot):
+    api.get_manufacturers.side_effect = httpx.ConnectError("Connection failed")
+    window = MainWindow(api)
+    qtbot.addWidget(window)
+    authenticate(window, api)
 
-    with patch(f"{MODULE}.QMessageBox.critical") as critical:
+    retry = window.retry_lookups_button
+    qtbot.waitUntil(
+        lambda: not retry.isHidden() and not window.loading_cereals,
+        timeout=5000
+    )
+    assert retry.isEnabled()
+    assert "Connection failed" in retry.toolTip()
+    assert window.table.isEnabled()
+    assert not window.filter_panel.isEnabled()
+    assert not window.create_button.isEnabled()
+
+    api.get_manufacturers.side_effect = httpx.ConnectError("Still offline")
+    retry.click()
+    qtbot.waitUntil(retry.isEnabled, timeout=5000)
+    assert not retry.isHidden()
+    assert "Still offline" in retry.toolTip()
+
+    retry_started = Event()
+    release_retry = Event()
+
+    def get_manufacturers():
+        retry_started.set()
+        release_retry.wait()
+        return api.get_manufacturers.return_value
+
+    api.get_manufacturers.reset_mock()
+    api.get_manufacturers.side_effect = get_manufacturers
+
+    try:
+        retry.click()
+        qtbot.waitUntil(retry_started.is_set, timeout=5000)
+        assert not retry.isEnabled()
+        retry.click()
         window.load_lookups()
+    finally:
+        release_retry.set()
 
-        qtbot.waitUntil(
-            lambda: critical.called,
-            timeout=5000
-        )
-
-    critical.assert_called_once_with(
-        window,
-        "API Error",
-        "Connection failed"
-    )
+    qtbot.waitUntil(retry.isHidden, timeout=5000)
+    qtbot.waitUntil(lambda: window.thread_pool.waitForDone(0), timeout=5000)
+    api.get_manufacturers.assert_called_once_with()
+    api.get_cereal_types.assert_called_once_with()
+    assert window.filter_panel.isEnabled()
+    assert window.create_button.isEnabled()
 
 
 def test_load_filtered_cereals(window, api, qtbot):
