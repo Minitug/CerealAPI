@@ -1,8 +1,10 @@
+from threading import Event
 from unittest.mock import Mock, patch
 
 import httpx
 import pytest
 
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QDialog, QMessageBox
 
 from frontend.Services.api_client import ApiClient
@@ -245,6 +247,45 @@ def test_load_cereals_error(window, api, qtbot):
     assert window.current_params is None
 
 
+def test_loading_cereals_blocks_duplicate_refresh(window, api, qtbot):
+    worker_started = Event()
+    release_worker = Event()
+    params = {"sort": "rating", "order": "desc"}
+    cereals = api.get_cereals.return_value
+    api.get_cereals.reset_mock()
+    authenticate(window, api)
+
+    def get_cereals(params):
+        worker_started.set()
+        release_worker.wait()
+        return cereals
+
+    api.get_cereals.side_effect = get_cereals
+
+    try:
+        window.load_cereals(params)
+        qtbot.waitUntil(worker_started.is_set, timeout=5000)
+
+        assert not window.table.isEnabled()
+        assert not window.filter_panel.isEnabled()
+        assert not window.create_button.isEnabled()
+        assert window.statusBar().currentMessage() == "Loading cereals..."
+
+        window.load_cereals({"sort": "name", "order": "asc"})
+    finally:
+        release_worker.set()
+
+    qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+    qtbot.waitUntil(lambda: window.thread_pool.waitForDone(0), timeout=5000)
+
+    api.get_cereals.assert_called_once_with(params)
+    assert window.current_params == params
+    assert window.table.isEnabled()
+    assert window.filter_panel.isEnabled()
+    assert window.create_button.isEnabled()
+    assert window.statusBar().currentMessage() == "1 cereals loaded."
+
+
 def test_select_cereal(window, api, cereal, qtbot):
     window.table.selectRow(0)
 
@@ -258,6 +299,55 @@ def test_select_cereal(window, api, cereal, qtbot):
     api.get_image.assert_called_once_with(1)
 
     assert window.details.title.text() == cereal["name"]
+
+
+@pytest.mark.parametrize("delayed_response", ["details", "image"])
+def test_stale_selection_result(window, api, cereal, qtbot, delayed_response):
+    previous_request_started = Event()
+    release_previous_request = Event()
+    current_cereal = {**cereal, "cereal_id": 2, "name": "Current cereal"}
+
+    def get_cereal(cereal_id):
+        if cereal_id == 2:
+            return current_cereal
+        if delayed_response == "details":
+            previous_request_started.set()
+            release_previous_request.wait()
+        return cereal
+
+    def get_image(cereal_id):
+        if cereal_id == 1 and delayed_response == "image":
+            previous_request_started.set()
+            release_previous_request.wait()
+            raise httpx.ConnectError("Previous image unavailable")
+        return None
+
+    api.get_cereal.side_effect = get_cereal
+    api.get_image.side_effect = get_image
+    api.get_cereals.return_value = [cereal, current_cereal]
+    window.thread_pool.setMaxThreadCount(2)
+    window.load_cereals()
+    qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+
+    try:
+        window.table.selectRow(0)
+        qtbot.waitUntil(previous_request_started.is_set, timeout=5000)
+
+        window.table.selectRow(1)
+        qtbot.waitUntil(
+            lambda: window.details.title.text() == current_cereal["name"]
+            and window.statusBar().currentMessage() == "Cereal details loaded.",
+            timeout=5000
+        )
+    finally:
+        release_previous_request.set()
+
+    qtbot.waitUntil(lambda: window.thread_pool.waitForDone(0), timeout=5000)
+    # Deliver the worker's queued result before checking the final UI.
+    QCoreApplication.sendPostedEvents(window, QEvent.Type.MetaCall)
+
+    assert window.details.title.text() == current_cereal["name"]
+    assert window.statusBar().currentMessage() == "Cereal details loaded."
 
 
 def test_clear_selection(window, qtbot):
@@ -817,3 +907,37 @@ def test_show_api_error(window, error, expected):
         "API Error",
         expected
     )
+
+
+def test_close_waits_for_background_worker(window, api, qtbot):
+    worker_started = Event()
+    release_worker = Event()
+
+    def get_cereals(params):
+        worker_started.set()
+        release_worker.wait()
+        return []
+
+    api.get_cereals.side_effect = get_cereals
+    window.show()
+
+    try:
+        window.load_cereals()
+        qtbot.waitUntil(worker_started.is_set, timeout=5000)
+
+        assert not window.close()
+        assert window.isVisible()
+        assert not window.centralWidget().isEnabled()
+        assert window.statusBar().currentMessage() == (
+            "Waiting for background operations to finish..."
+        )
+
+        with qtbot.waitSignal(window.shutdown_timer.timeout, timeout=5000):
+            pass
+
+        assert window.isVisible()
+    finally:
+        release_worker.set()
+
+    qtbot.waitUntil(window.isHidden, timeout=5000)
+    assert not window.shutdown_timer.isActive()
