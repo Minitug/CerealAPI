@@ -51,6 +51,24 @@ def test_get_requests(api, method, args, path):
     assert result == expected
 
 
+@pytest.mark.parametrize("status_code", [200, 503])
+def test_check_health(api, status_code):
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == "/api/health"
+        assert "Authorization" not in request.headers
+        assert request.extensions["timeout"]["read"] == 1.0
+        return httpx.Response(status_code)
+
+    set_transport(api, handler)
+
+    if status_code == 200:
+        api.check_health()
+    else:
+        with pytest.raises(httpx.HTTPStatusError):
+            api.check_health()
+
+
 def test_get_cereals_with_filters(api):
     params = {
         "calories_lte": 100,

@@ -68,6 +68,7 @@ def window(qtbot, api):
     qtbot.waitUntil(
         lambda: (
             not widget.loading_cereals
+            and not widget.checking_backend
             and bool(widget.manufacturers)
             and bool(widget.cereal_types)
         ),
@@ -249,6 +250,51 @@ def test_retry_lookups_after_startup_failure(api, qtbot):
     assert window.table.rowCount() == 1
     assert window.filter_panel.isEnabled()
     assert window.create_button.isEnabled()
+
+
+def test_backend_health_recovery_leaves_failed_load_available(window, api, qtbot):
+    assert window.backend_status.accessibleName() == "Backend reachable"
+    api.check_health.reset_mock()
+    api.get_cereals.reset_mock()
+    api.get_cereals.side_effect = httpx.ConnectError("Connection failed")
+
+    with patch(f"{MODULE}.QMessageBox.critical"):
+        window.load_cereals()
+        qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+
+    assert window.backend_status.accessibleName() == "Backend unavailable"
+    assert window.health_timer.isActive()
+
+    api.check_health.side_effect = httpx.ConnectError("Still offline")
+    window.health_timer.timeout.emit()
+    qtbot.waitUntil(window.health_timer.isActive, timeout=5000)
+
+    probe_started = Event()
+    release_probe = Event()
+
+    def check_health():
+        probe_started.set()
+        release_probe.wait()
+
+    api.check_health.reset_mock()
+    api.check_health.side_effect = check_health
+
+    try:
+        window.health_timer.timeout.emit()
+        qtbot.waitUntil(probe_started.is_set, timeout=5000)
+        assert not window.health_timer.isActive()
+        window.check_backend()
+    finally:
+        release_probe.set()
+
+    qtbot.waitUntil(lambda: not window.checking_backend, timeout=5000)
+    qtbot.waitUntil(lambda: window.thread_pool.waitForDone(0), timeout=5000)
+    api.check_health.assert_called_once_with()
+    api.get_cereals.assert_called_once_with(None)
+    assert window.backend_status.accessibleName() == "Backend reachable"
+    assert not window.health_timer.isActive()
+    assert not window.retry_loading_button.isHidden()
+    assert window.table.rowCount() == 1
 
 
 def test_load_filtered_cereals(window, api, qtbot):
@@ -998,12 +1044,15 @@ def test_close_waits_for_background_worker(window, api, qtbot):
 
     api.get_cereals.side_effect = get_cereals
     window.show()
+    window.note_connection_error(httpx.ConnectError("Connection failed"))
+    assert window.health_timer.isActive()
 
     try:
         window.load_cereals()
         qtbot.waitUntil(worker_started.is_set, timeout=5000)
 
         assert not window.close()
+        assert not window.health_timer.isActive()
         assert window.isVisible()
         assert not window.centralWidget().isEnabled()
         assert window.statusBar().currentMessage() == (
