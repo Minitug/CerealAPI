@@ -129,8 +129,8 @@ class MainWindow(QMainWindow):
         self.retry_loading_button = QPushButton("Retry loading")
         self.retry_loading_button.clicked.connect(self.retry_loading)
         self.backend_status = QLabel()
-        self.set_backend_status("Checking backend", "#777777")
         self.statusBar().addPermanentWidget(self.backend_status)
+        self.backend_status.hide()
         self.statusBar().addPermanentWidget(self.retry_loading_button)
         self.retry_loading_button.hide()
 
@@ -176,7 +176,6 @@ class MainWindow(QMainWindow):
 
         self.load_lookups()
         self.load_cereals()
-        self.check_backend()
 
     
     def on_cereal_selected(self) -> None:
@@ -312,10 +311,15 @@ class MainWindow(QMainWindow):
             f'<span style="color: {colour}">●</span> {message}'
         )
         self.backend_status.setAccessibleName(message)
+        self.backend_status.show()
+
+
+    def has_failed_load(self) -> bool:
+        return self.lookup_error is not None or self.failed_cereal_load is not None
 
 
     def check_backend(self) -> None:
-        if self.closing or self.checking_backend:
+        if self.closing or self.checking_backend or not self.has_failed_load():
             return
 
         self.health_timer.stop()
@@ -330,7 +334,7 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def on_backend_reachable(self, result) -> None:
         self.checking_backend = False
-        if not self.closing:
+        if not self.closing and self.has_failed_load():
             self.set_backend_status("Backend reachable", "#22863a")
 
 
@@ -341,7 +345,7 @@ class MainWindow(QMainWindow):
 
 
     def mark_backend_unavailable(self) -> None:
-        if self.closing:
+        if self.closing or not self.has_failed_load():
             return
 
         self.set_backend_status("Backend unavailable", "#c62828")
@@ -574,9 +578,11 @@ class MainWindow(QMainWindow):
 
 
     def update_action_states(self) -> None:
-        self.retry_loading_button.setVisible(
-            self.lookup_error is not None or self.failed_cereal_load is not None
-        )
+        has_failed_load = self.has_failed_load()
+        self.retry_loading_button.setVisible(has_failed_load)
+        if not has_failed_load:
+            self.backend_status.hide()
+            self.health_timer.stop()
         self.retry_loading_button.setEnabled(
             not self.closing and not self.loading_lookups and not self.loading_cereals
         )
