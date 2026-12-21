@@ -10,7 +10,6 @@ app.include_router(cereal_router)
 app.include_router(manufacturer_router)
 app.include_router(cereal_type_router)
 app.include_router(auth_router)
-app.include_router(cereal_type_router)
 
 
 @app.get("/api/health")
