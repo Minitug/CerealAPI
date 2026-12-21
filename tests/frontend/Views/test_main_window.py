@@ -253,8 +253,11 @@ def test_retry_lookups_after_startup_failure(api, qtbot):
 
 
 def test_backend_health_recovery_leaves_failed_load_available(window, api, qtbot):
-    assert window.backend_status.accessibleName() == "Backend reachable"
-    api.check_health.reset_mock()
+    assert window.backend_status.isHidden()
+    window.note_connection_error(httpx.ConnectError("Unrelated connection failure"))
+    assert window.backend_status.isHidden()
+    assert not window.health_timer.isActive()
+    api.check_health.assert_not_called()
     api.get_cereals.reset_mock()
     api.get_cereals.side_effect = httpx.ConnectError("Connection failed")
 
@@ -263,6 +266,7 @@ def test_backend_health_recovery_leaves_failed_load_available(window, api, qtbot
         qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
 
     assert window.backend_status.accessibleName() == "Backend unavailable"
+    assert not window.backend_status.isHidden()
     assert window.health_timer.isActive()
 
     api.check_health.side_effect = httpx.ConnectError("Still offline")
@@ -292,9 +296,16 @@ def test_backend_health_recovery_leaves_failed_load_available(window, api, qtbot
     api.check_health.assert_called_once_with()
     api.get_cereals.assert_called_once_with(None)
     assert window.backend_status.accessibleName() == "Backend reachable"
+    assert not window.backend_status.isHidden()
     assert not window.health_timer.isActive()
     assert not window.retry_loading_button.isHidden()
     assert window.table.rowCount() == 1
+
+    api.get_cereals.side_effect = None
+    window.retry_loading_button.click()
+    qtbot.waitUntil(window.retry_loading_button.isHidden, timeout=5000)
+    assert window.backend_status.isHidden()
+    assert not window.health_timer.isActive()
 
 
 def test_load_filtered_cereals(window, api, qtbot):
@@ -1036,6 +1047,7 @@ def test_close_waits_for_background_worker(window, api, qtbot):
 
     api.get_cereals.side_effect = get_cereals
     window.show()
+    window.failed_cereal_load = (None, None)
     window.note_connection_error(httpx.ConnectError("Connection failed"))
     assert window.health_timer.isActive()
 
