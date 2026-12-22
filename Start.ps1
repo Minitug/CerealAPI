@@ -3,12 +3,27 @@ $ErrorActionPreference = 'Stop'
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 $backendAddress = '127.0.0.1'
 $backendPort = 8000
-$healthUrl = "http://${backendAddress}:$backendPort/api/health"
+$apiUrl = "https://localhost:$backendPort/api"
+$healthUrl = "$apiUrl/health"
+$certificate = '.certs/localhost.pem'
+$privateKey = '.certs/localhost-key.pem'
+
+$healthProbe = @'
+from contextlib import closing
+import sys
+
+from frontend.Services.api_client import ApiClient
+
+with closing(ApiClient(sys.argv[1])) as api:
+    response = api.client.get('/health', timeout=1.0)
+    response.raise_for_status()
+    sys.exit(response.json().get('message') != 'Welcome to the Cereal API!')
+'@
 
 function Test-CerealApiHealth {
     try {
-        $response = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 1
-        return $response.message -eq 'Welcome to the Cereal API!'
+        & $python -c $healthProbe $apiUrl 2>$null
+        return $LASTEXITCODE -eq 0
     }
     catch {
         return $false
@@ -44,12 +59,18 @@ $backendProcess = $null
 Push-Location -LiteralPath $PSScriptRoot
 try {
     if (Test-CerealApiHealth) {
-        Write-Host "CerealAPI is already running on port $backendPort."
+        Write-Host "CerealAPI is already running at $apiUrl."
     }
     else {
+        if (-not (Test-Path -LiteralPath $certificate -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $privateKey -PathType Leaf)) {
+            throw 'The local HTTPS certificate or key is missing. Run Setup-Https.ps1 first.'
+        }
+
         $backendProcess = Start-Process -FilePath $python -ArgumentList @(
             '-m', 'uvicorn', 'backend.main:app',
-            '--host', $backendAddress, '--port', $backendPort
+            '--host', $backendAddress, '--port', $backendPort,
+            '--ssl-certfile', $certificate, '--ssl-keyfile', $privateKey
         ) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
 
         Wait-CerealApiBackend -Process $backendProcess

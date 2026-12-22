@@ -34,7 +34,26 @@ function Find-Python {
     throw "No working Python installation found."
 }
 
+function Add-InstalledMkcertToPath {
+    if (Get-Command mkcert -CommandType Application -ErrorAction SilentlyContinue) {
+        return
+    }
+
+    foreach ($Scope in @('User', 'Machine')) {
+        $SavedPath = [Environment]::GetEnvironmentVariable('Path', $Scope)
+        foreach ($Entry in $SavedPath -split ';') {
+            $Directory = [Environment]::ExpandEnvironmentVariables($Entry.Trim().Trim('"'))
+            if ($Directory -and (Test-Path -LiteralPath (Join-Path $Directory 'mkcert.exe') -PathType Leaf)) {
+                $env:Path += ";$Directory"
+                Write-Host "Added installed mkcert to this PowerShell session's PATH."
+                return
+            }
+        }
+    }
+}
+
 Write-Host "=== Cereal API Setup ===" -ForegroundColor Cyan
+Add-InstalledMkcertToPath
 
 # Check prerequisites
 Write-Host "`nChecking prerequisites..."
@@ -140,7 +159,6 @@ Invoke-Checked $Python @("-m", "pytest", "-v")
 
 Write-Host "`n=== Setup completed successfully ===" -ForegroundColor Green
 
-Write-Host "`nTo start the API:"
-Write-Host ".\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload"
-
-Write-Host "`nSwagger UI: http://localhost:8000/docs"
+Write-Host "`nFor first-time HTTPS setup, run .\Setup-Https.ps1."
+Write-Host "To launch CerealAPI, run .\Start.ps1."
+Write-Host "Swagger UI: https://localhost:8000/docs"
