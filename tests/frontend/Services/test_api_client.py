@@ -19,9 +19,13 @@ def set_transport(api, handler):
     api.client.close()
 
     api.client = httpx.Client(
-        base_url="http://localhost:8000/api",
+        base_url=api.client.base_url,
         transport=httpx.MockTransport(handler)
     )
+
+
+def test_default_api_url(api):
+    assert str(api.client.base_url) == "https://localhost:8000/api/"
 
 
 @pytest.mark.parametrize(

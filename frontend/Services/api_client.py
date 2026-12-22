@@ -1,14 +1,19 @@
+import ssl
+
 import httpx
+import truststore
 
 
 class ApiClient:
     def __init__(
         self,
-        base_url: str = "http://localhost:8000/api"
+        base_url: str = "https://localhost:8000/api"
     ):
         self.client = httpx.Client(
             base_url=base_url,
-            timeout=10.0
+            timeout=10.0,
+            verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+            trust_env=False
         )
         self.access_token: str | None = None
 
