@@ -1,135 +1,99 @@
-# Cereal API
+# CerealAPI
 
-A REST API for managing cereal product information, developed using Python, FastAPI and Microsoft SQL Server.
-
-The project focuses on layered architecture, database communication, data validation and automated testing.
-
-## Technologies
-
-- Python 3.14
-- FastAPI
-- Microsoft SQL Server LocalDB
-- T-SQL
-- pyodbc
-- Pydantic
-- pwdlib (Argon2 password hashing)
-- pytest
-- pytest-cov
-- Uvicorn
+CerealAPI is a Windows desktop application and REST API for browsing and managing a cereal catalogue. The PySide6 desktop app talks to a FastAPI backend over HTTPS, and the backend stores catalogue data and sign-in sessions in SQL Server LocalDB.
 
 ## Features
 
-### Implemented
+- Browse, filter and sort cereals, and view nutritional information and product images.
+- Sign in to create, edit or delete records. The editor shows field validation and server-side errors and preserves input if the session expires.
+- Load data in the background, retry failed loads, and resize or auto-fit table columns.
+- Import cereal data from CSV and link product images to catalogue entries.
 
-- Database creation and initialisation.
-- CSV parsing and importing with upsert functionality.
-- CRUD operations for cereal products.
-- Automatic ID generation.
-- Request and response validation.
-- Custom exception handling and HTTP status codes.
-- Filtering across multiple parameters.
-- Advanced comparison operators and sorting.
-- Manufacturer and cereal type lookup endpoints.
-- HTTP Basic authentication for write operations.
-- Secure password hashing using Argon2.
-- Command-line user registration.
-- Product image importing and retrieval.
-- Automated environment setup.
-- Automated unit and API testing.
+## Project structure
 
-### Planned
+| Path | Purpose |
+|---|---|
+| `backend/` | FastAPI routes, Pydantic schemas, services, repositories and T-SQL database setup |
+| `frontend/` | PySide6 views and widgets, HTTPX client and background workers |
+| `tests/` | Backend, API and desktop tests using pytest and pytest-qt |
+| `cereal.csv` | Initial catalogue dataset |
+| `Setup.ps1` | Python environment, dependencies and LocalDB setup |
+| `Setup-Https.ps1` | Local certificate and trust setup |
+| `Start.ps1` | HTTPS backend and desktop launcher |
 
-- Optional Python desktop GUI using PySide6.
+The backend separates HTTP request handling, business logic and database access. The desktop app uses background workers to keep HTTP requests off the GUI thread.
 
-## Project Structure
+## Getting started
 
-```text
-CerealAPI/
-├── backend/
-│   ├── Assets/
-│   │   └── Cereals/
-│   ├── Database/
-│   ├── Dependencies/
-│   ├── Models/
-│   ├── Parsers/
-│   ├── Repositories/
-│   ├── Routers/
-│   ├── Schemas/
-│   ├── Scripts/
-│   ├── Services/
-│   └── main.py
-├── tests/
-├── cereal.csv
-├── requirements.txt
-├── Setup.ps1
-└── README.md
-```
+### Prerequisites
 
-The application follows a layered architecture, separating HTTP request handling, business logic and database operations.
-
-## Prerequisites
-
-- Windows
+- Windows with PowerShell and Git
 - Python 3.14
-- SQL Server LocalDB (MSSQLLocalDB)
+- SQL Server LocalDB with an `MSSQLLocalDB` instance
 - ODBC Driver 17 for SQL Server (64-bit)
-- SQL Server command-line utility (sqlcmd)
-- PowerShell
+- `sqlcmd` on PATH
+- [mkcert](https://github.com/FiloSottile/mkcert) on PATH for local HTTPS
 
-## Getting Started
+### First-time setup
 
-Clone the repository:
+Clone the repository and run setup from the project directory.
 
 ```powershell
 git clone https://github.com/Minitug/CerealAPI.git
-cd CerealAPI
-```
-
-Run the setup script:
-
-```powershell
+Set-Location CerealAPI
 .\Setup.ps1
 ```
 
-The setup script:
+Setup checks the prerequisites, creates `.venv`, installs dependencies, initialises LocalDB and imports the sample data if the cereal table is empty. It also imports image references and runs the tests. With the default database reset setting, existing cereal data is preserved.
 
-1. Verifies the required software.
-2. Detects a working Python installation using `python` or `py`.
-3. Creates a Python virtual environment if needed.
-4. Installs project dependencies.
-5. Initialises the database.
-6. Imports the initial dataset if the Cereals table is empty.
-7. Imports product image references into the database.
-8. Runs the automated test suite.
-
-Existing cereal records are preserved during subsequent setup runs.
-
-## Running the API
+If you use Windows Package Manager, install mkcert with the following command. Open a new PowerShell window if the current session cannot find it.
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload
+winget install --id FiloSottile.mkcert --exact
 ```
 
-The API is available at:
+From the repository root, set up local HTTPS.
 
-- API: http://localhost:8000
-- Swagger UI: http://localhost:8000/docs
-- ReDoc: http://localhost:8000/redoc
+```powershell
+.\Setup-Https.ps1
+```
 
-## API Endpoints
+The script installs the mkcert local certificate authority in the Windows trust store and creates a certificate and private key for `localhost` in the Git-ignored `.certs/` directory. Keep the private keys local. These certificates are for development on your own machine.
 
-| Method | Endpoint | Description | Authentication |
+### Launch the desktop app
+
+```powershell
+.\Start.ps1
+```
+
+The launcher waits for a verified HTTPS health response before opening the desktop app. It starts Uvicorn if needed and stops the backend it started when the desktop window closes. If CerealAPI is already serving verified HTTPS on port 8000, the launcher reuses that backend and leaves it running on exit.
+
+- [API health check](https://localhost:8000/api/health)
+- [Swagger UI](https://localhost:8000/docs)
+- [ReDoc](https://localhost:8000/redoc)
+
+To run the backend on its own, use the same local certificate and key.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --ssl-certfile .certs/localhost.pem --ssl-keyfile .certs/localhost-key.pem
+```
+
+## API endpoints
+
+| Method | Endpoint | Purpose | Authentication |
 |---|---|---|---|
-| GET | `/api/health` | Check API availability | No |
-| GET | `/api/cereals` | Retrieve cereals with optional filtering and sorting | No |
-| GET | `/api/cereals/{id}` | Retrieve a specific cereal | No |
-| GET | `/api/cereals/{id}/image` | Retrieve a cereal product image | No |
-| GET | `/api/manufacturers` | Retrieve manufacturers | No |
-| GET | `/api/cereal-types` | Retrieve cereal types | No |
-| POST | `/api/cereals` | Create a cereal | Yes |
-| PUT | `/api/cereals/{id}` | Update a cereal | Yes |
-| DELETE | `/api/cereals/{id}` | Delete a cereal | Yes |
-
+| GET | `/api/health` | Check API availability | Public |
+| GET | `/api/cereals` | Browse, filter and sort cereals | Public |
+| GET | `/api/cereals/{id}` | Retrieve cereal details | Public |
+| GET | `/api/cereals/{id}/image` | Retrieve a product image | Public |
+| GET | `/api/manufacturers` | List manufacturers | Public |
+| GET | `/api/cereal-types` | List cereal types | Public |
+| POST | `/api/cereals` | Create a cereal | Bearer token |
+| PUT | `/api/cereals/{id}` | Update a cereal | Bearer token |
+| DELETE | `/api/cereals/{id}` | Delete a cereal | Bearer token |
+| POST | `/api/auth/login` | Sign in and receive an access token | Username and password in JSON |
+| GET | `/api/auth/me` | Retrieve the signed-in user | Bearer token |
+| POST | `/api/auth/logout` | Revoke the current session | Bearer token |
 
 ## Filtering and Sorting
 
@@ -182,39 +146,23 @@ HTTP 422.
 
 ## Authentication
 
-The API uses HTTP Basic authentication to protect write operations.
+### Create a local user
 
-All GET endpoints are publicly accessible, while POST, PUT and DELETE
-requests require valid credentials.
-
-### Creating a User
-
-Users can be registered using the command-line utility:
+From the repository root, run the account creation utility. You can replace `admin` with a username of your choice.
 
 ```powershell
 .\.venv\Scripts\python.exe -m backend.Scripts.create_user admin
 ```
 
-The utility prompts for a password and password confirmation.
+The utility prompts for a password and confirmation. Usernames must be unique and contain 1 to 100 ASCII characters with no colons. Passwords must contain at least eight ASCII characters. The database stores Argon2 password hashes.
 
-Registration requirements:
+### Sign in and use the API
 
-- Usernames must be unique.
-- Usernames must contain between 1 and 100 characters.
-- Usernames cannot contain colons.
-- Passwords must contain at least 8 characters.
-- Credentials must contain only ASCII characters.
+In the desktop app, click **Login** and enter your credentials. If your session ends during a save, the editor keeps your input while you sign in again. Click **Save** to retry.
 
-Passwords are hashed using Argon2 before being stored in the database.
+To try a protected request in [Swagger UI](https://localhost:8000/docs), run `POST /api/auth/login` with a JSON body containing `username` and `password`. Copy the returned `access_token`, click **Authorize** and paste the raw token. Swagger sends it in the `Authorization: Bearer <token>` header. Use `GET /api/auth/me` to check that the token works.
 
-### Authenticating Requests
-
-In Swagger UI, click **Authorize** and enter your username and password.
-
-Missing or invalid credentials result in HTTP 401 Unauthorized.
-
-HTTP Basic authentication should only be used over HTTPS outside
-local development.
+The desktop app holds the token in memory. SQL Server stores its digest and expiry. Sessions expire one hour after sign-in by default. A successful `POST /api/auth/logout` revokes the session and returns HTTP 204. Protected requests with a missing, expired or revoked token return HTTP 401.
 
 ## Importing Data
 
@@ -255,54 +203,18 @@ HTTP 404 Not Found.
 
 ## Testing
 
-The project uses pytest for automated testing and pytest-cov
-for measuring code coverage.
-
-Run the automated test suite:
+Run the backend and desktop tests from the repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Run the test suite with statement and branch coverage:
+Measure statement and branch coverage across both packages.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest --cov=backend --cov-branch --cov-report=term-missing --cov-report=html
+.\.venv\Scripts\python.exe -m pytest --cov=backend --cov=frontend --cov-branch --cov-report=term-missing --cov-report=html
 ```
 
-The HTML coverage report is generated in `htmlcov/index.html`.
+The terminal lists uncovered lines and branches. Open `htmlcov/index.html` to browse the HTML report. The generated HTML directory is ignored by Git.
 
-The automated test suite covers:
-
-- CSV parsing and importing.
-- Database repository operations and transaction handling.
-- Request and response schema validation.
-- Business logic and exception handling.
-- Filtering and sorting.
-- API endpoints and HTTP responses.
-- Authentication and user registration.
-- Product image importing and retrieval.
-
-### Current Test Status
-
-| Metric | Result |
-|---|---:|
-| Passing tests | 218 |
-| Statement coverage | 96.97% |
-| Branch coverage | 96.88% |
-| Combined coverage | 96.96% |
-
-The model, schema, repository and service layers have 100% coverage.
-
-Database interactions are mocked in automated repository tests.
-Integration with SQL Server LocalDB has been verified manually.
-
-## Project Status
-
-All mandatory functional requirements have been implemented
-and tested.
-
-The backend is feature-complete and ready for demonstration.
-
-An optional Python desktop GUI using PySide6 is planned
-as an extension to the existing REST API.
+Automated tests cover CSV importing, repository behaviour, API validation and authentication, and desktop behaviour such as background requests, editor validation and table sizing. Repository tests mock database interactions. Live LocalDB, HTTPS and desktop workflows have been checked manually.
