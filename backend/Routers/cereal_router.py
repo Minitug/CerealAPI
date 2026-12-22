@@ -4,7 +4,7 @@ from backend.Services.exceptions import CerealImageNotFoundError
 from backend.Repositories.cereal_repository import CerealRepository
 from backend.Services.cereal_service import CerealService
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
-from backend.Dependencies.auth import require_authentication
+from backend.Dependencies.auth import require_session
 
 from backend.Services.exceptions import (
     CerealNotFoundError,
@@ -76,7 +76,7 @@ def get_image(
     "",
     response_model=CerealResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_authentication)]
+    dependencies=[Depends(require_session)]
 )
 def create(
     request: CerealRequest,
@@ -101,7 +101,7 @@ def create(
 @router.put(
     "/{cereal_id}",
     response_model=CerealResponse,
-    dependencies=[Depends(require_authentication)]
+    dependencies=[Depends(require_session)]
 )
 def update(
     cereal_id: int,
@@ -133,7 +133,7 @@ def update(
 @router.delete(
     "/{cereal_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_authentication)]
+    dependencies=[Depends(require_session)]
 )
 def delete(
     cereal_id: int,

@@ -68,6 +68,7 @@ class MainWindow(QMainWindow):
         self.details_request_id = 0
 
         self.editing_cereal = False
+        self.logging_out = False
         self.editing_cereal_id: int | None = None
 
         self.deleting_cereal = False
@@ -519,7 +520,13 @@ class MainWindow(QMainWindow):
         )
 
     def on_login(self) -> None:
-        self.login_dialog = LoginDialog(self)
+        self.show_login_dialog(self)
+
+
+    def show_login_dialog(self, parent: QWidget, *, session_ended: bool = False) -> None:
+        self.login_dialog = LoginDialog(parent)
+        if session_ended:
+            self.login_dialog.show_error("Your session has ended. Sign in again.")
 
         self.login_dialog.login_requested.connect(
             self.authenticate
@@ -570,11 +577,31 @@ class MainWindow(QMainWindow):
 
 
     def on_logout(self) -> None:
-        self.api.logout()
+        if self.logging_out or self.closing:
+            return
+
+        self.logging_out = True
+        self.update_action_states()
+        self.run_worker(self.api.logout, self.on_logout_success, self.on_logout_error)
+
+
+    @Slot(object)
+    def on_logout_success(self, result) -> None:
+        self.finish_logout("Logged out.")
+
+
+    @Slot(object)
+    def on_logout_error(self, error: Exception) -> None:
+        self.finish_logout("Signed out locally. Could not confirm server logout.")
+
+
+    def finish_logout(self, message: str) -> None:
+        self.logging_out = False
         self.current_user = None
 
         self.update_action_states()
-        self.statusBar().showMessage("Logged out.")
+        if not self.closing:
+            self.statusBar().showMessage(message)
 
 
     def update_action_states(self) -> None:
@@ -602,7 +629,7 @@ class MainWindow(QMainWindow):
             self.manufacturers and self.cereal_types
         )
 
-        can_modify = authenticated and can_browse
+        can_modify = authenticated and can_browse and not self.logging_out
 
         self.filter_panel.setEnabled(
             can_browse and lookups_available
@@ -613,8 +640,8 @@ class MainWindow(QMainWindow):
         self.login_button.setVisible(not authenticated)
         self.logout_button.setVisible(authenticated)
 
-        self.login_button.setEnabled(not busy)
-        self.logout_button.setEnabled(not busy)
+        self.login_button.setEnabled(not busy and not self.logging_out)
+        self.logout_button.setEnabled(not busy and not self.logging_out)
 
         self.create_button.setEnabled(
             can_modify and lookups_available
@@ -683,8 +710,20 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def on_save_error(self, error: Exception) -> None:
-        self.note_connection_error(error)
         self.editor_dialog.set_loading(False)
+        if self.closing:
+            return
+
+        self.note_connection_error(error)
+        if self.is_session_error(error):
+            self.request_sign_in(self.editor_dialog)
+            if self.api.is_authenticated:
+                message = "Signed in again. Click Save to retry."
+            else:
+                message = "Your session has ended. Sign in again to save."
+            self.editor_dialog.show_save_errors([("", message)])
+            return
+
         self.editor_dialog.show_save_errors(self.get_api_errors(error))
 
 
@@ -826,6 +865,13 @@ class MainWindow(QMainWindow):
         if self.closing:
             return
 
+        if self.is_session_error(error):
+            self.finish_deleting()
+            self.request_sign_in(self)
+            if self.api.is_authenticated:
+                self.statusBar().showMessage("Signed in again. Choose Delete to retry.")
+            return
+
         self.show_api_error(error)
         self.finish_deleting()
 
@@ -835,6 +881,19 @@ class MainWindow(QMainWindow):
         self.deleting_cereal_name = None
 
         self.update_action_states()
+
+
+    @staticmethod
+    def is_session_error(error: Exception) -> bool:
+        return isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 401
+
+
+    def request_sign_in(self, parent: QWidget) -> None:
+        self.api.clear_session()
+        self.current_user = None
+        self.update_action_states()
+        self.statusBar().showMessage("Your session has ended. Sign in again.")
+        self.show_login_dialog(parent, session_ended=True)
 
 
     def get_api_errors(self, error: Exception) -> list[tuple[str, str]]:

@@ -3,9 +3,8 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from backend.Dependencies.auth import (
     bearer_security, get_auth_service, get_session_service,
-    require_authentication, require_session
+    require_session
 )
-from backend.Models.user import User
 from backend.Schemas.auth_schema import AuthenticatedUser, LoginRequest, LoginResponse
 from backend.Services.auth_service import AuthService
 from backend.Services.session_service import SessionService
@@ -48,9 +47,6 @@ def logout(
 
 @router.get("/me")
 def get_current_user(
-    user: User = Depends(require_authentication)
-) -> dict:
-    return {
-        "user_id": user.user_id,
-        "username": user.username
-    }
+    user: AuthenticatedUser = Depends(require_session)
+) -> AuthenticatedUser:
+    return user

@@ -681,22 +681,29 @@ def test_login_error(window, api, qtbot, error, message):
     assert not window.create_button.isEnabled()
 
 
-def test_logout(window, api):
+@pytest.mark.parametrize("fails", [False, True])
+def test_logout(window, api, qtbot, fails):
     authenticate(window, api)
 
     def logout():
         api.is_authenticated = False
+        if fails:
+            raise httpx.ConnectError("Connection failed")
 
     api.logout.side_effect = logout
 
     window.on_logout()
+    qtbot.waitUntil(lambda: not window.logging_out, timeout=5000)
 
     api.logout.assert_called_once_with()
 
     assert window.current_user is None
     assert window.auth_label.text() == "Not logged in"
     assert not window.create_button.isEnabled()
-    assert window.statusBar().currentMessage() == "Logged out."
+    expected = (
+        "Signed out locally. Could not confirm server logout." if fails else "Logged out."
+    )
+    assert window.statusBar().currentMessage() == expected
 
 
 def test_create_cereal(window, api, qtbot):
@@ -782,6 +789,57 @@ def test_create_error(window, api, qtbot):
     editor.show_save_errors.assert_called_once_with(
         [("", "Cereal already exists.")]
     )
+
+
+@pytest.mark.parametrize("signs_in", [False, True])
+def test_expired_session_keeps_editor_open(window, api, qtbot, signs_in):
+    authenticate(window, api)
+    user = window.current_user
+    data = {"name": "Unsaved cereal"}
+    api.create_cereal.side_effect = status_error(401)
+    api.clear_session.side_effect = lambda: setattr(api, "is_authenticated", False)
+
+    def login(username, password):
+        api.is_authenticated = True
+        return user
+
+    api.login.side_effect = login
+
+    with (
+        patch(f"{MODULE}.CerealEditor") as editor_class,
+        patch(f"{MODULE}.LoginDialog") as login_class
+    ):
+        editor = editor_class.return_value
+        dialog = login_class.return_value
+
+        def exec_login():
+            assert window.current_user is None
+            assert not api.is_authenticated
+            assert window.editor_dialog is editor
+            if signs_in:
+                dialog.login_requested.connect.call_args.args[0]("admin", "password")
+                qtbot.waitUntil(lambda: dialog.accept.called, timeout=5000)
+
+        def exec_editor():
+            editor.save_requested.connect.call_args.args[0](data)
+            qtbot.waitUntil(lambda: editor.show_save_errors.called, timeout=5000)
+            editor.accept.assert_not_called()
+            editor.set_cereal.assert_not_called()
+
+        dialog.exec.side_effect = exec_login
+        editor.exec.side_effect = exec_editor
+        window.on_create()
+
+    login_class.assert_called_once_with(editor)
+    api.clear_session.assert_called_once_with()
+    api.create_cereal.assert_called_once_with(data)
+    assert window.current_user == (user if signs_in else None)
+    assert api.is_authenticated == signs_in
+    message = (
+        "Signed in again. Click Save to retry."
+        if signs_in else "Your session has ended. Sign in again to save."
+    )
+    editor.show_save_errors.assert_called_once_with([("", message)])
 
 
 def test_edit_cereal(window, api, cereal, qtbot):
@@ -947,6 +1005,27 @@ def test_delete_without_selection(window, api):
     window.on_delete()
 
     api.delete_cereal.assert_not_called()
+
+
+def test_expired_session_does_not_repeat_delete(window, api, qtbot):
+    authenticate(window, api)
+    window.table.selectRow(0)
+    api.delete_cereal.side_effect = status_error(401)
+    api.clear_session.side_effect = lambda: setattr(api, "is_authenticated", False)
+
+    with (
+        patch(f"{MODULE}.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes),
+        patch(f"{MODULE}.LoginDialog") as login_class
+    ):
+        window.on_delete()
+        qtbot.waitUntil(lambda: login_class.return_value.exec.called, timeout=5000)
+
+    login_class.assert_called_once_with(window)
+    api.delete_cereal.assert_called_once_with(1)
+    api.clear_session.assert_called_once_with()
+    assert window.current_user is None
+    assert not window.deleting_cereal
+    assert window.table.rowCount() == 1
 
 
 def test_delete_error(window, api, qtbot):

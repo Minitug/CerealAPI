@@ -4,39 +4,34 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.Dependencies.auth import get_auth_service
-from backend.Models.user import User
+from backend.Dependencies.auth import get_session_service
 from backend.Routers.auth_router import router
 
 
 @pytest.fixture
-def auth_service():
+def session_service():
     return Mock()
 
 
 @pytest.fixture
-def client(auth_service):
+def client(session_service):
     app = FastAPI()
     app.include_router(router)
 
-    app.dependency_overrides[get_auth_service] = (
-        lambda: auth_service
+    app.dependency_overrides[get_session_service] = (
+        lambda: session_service
     )
 
     with TestClient(app) as client:
         yield client
 
 
-def test_get_current_user(client, auth_service):
-    auth_service.authenticate.return_value = User(
-        user_id=1,
-        username="admin",
-        password_hash="test-hash"
-    )
+def test_get_current_user(client, session_service):
+    session_service.get_user.return_value = (1, "admin")
 
     response = client.get(
         "/api/auth/me",
-        auth=("admin", "password")
+        headers={"Authorization": "Bearer valid-token"}
     )
 
     assert response.status_code == 200
@@ -45,45 +40,36 @@ def test_get_current_user(client, auth_service):
         "username": "admin"
     }
 
-    auth_service.authenticate.assert_called_once_with(
-        "admin", "password"
+    session_service.get_user.assert_called_once_with(
+        "valid-token"
     )
 
 
 def test_get_current_user_without_credentials(
-    client, auth_service
+    client, session_service
 ):
     response = client.get("/api/auth/me")
 
     assert response.status_code == 401
-    assert response.headers["WWW-Authenticate"] == "Basic"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
 
-    auth_service.authenticate.assert_not_called()
+    session_service.get_user.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "username,password",
-    [
-        ("unknown", "password"),
-        ("admin", "incorrect")
-    ]
-)
-def test_get_current_user_invalid_credentials(
-    client, auth_service, username, password
-):
-    auth_service.authenticate.return_value = None
+def test_get_current_user_invalid_credentials(client, session_service):
+    session_service.get_user.return_value = None
 
     response = client.get(
         "/api/auth/me",
-        auth=(username, password)
+        headers={"Authorization": "Bearer invalid-token"}
     )
 
     assert response.status_code == 401
-    assert response.headers["WWW-Authenticate"] == "Basic"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
     assert response.json() == {
-        "detail": "Invalid username or password."
+        "detail": "Invalid or expired session."
     }
 
-    auth_service.authenticate.assert_called_once_with(
-        username, password
+    session_service.get_user.assert_called_once_with(
+        "invalid-token"
     )

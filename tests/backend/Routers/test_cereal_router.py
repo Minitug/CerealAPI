@@ -7,7 +7,7 @@ from backend.main import app
 from backend.Routers.cereal_router import get_cereal_service
 from backend.Services.cereal_service import CerealService
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
-from backend.Dependencies.auth import require_authentication
+from backend.Dependencies.auth import require_session
 from backend.Models.user import User
 from backend.Services.exceptions import (
     CerealNotFoundError,
@@ -28,7 +28,7 @@ def service():
 def client(service):
     app.dependency_overrides[get_cereal_service] = lambda: service
 
-    app.dependency_overrides[require_authentication] = lambda: User(
+    app.dependency_overrides[require_session] = lambda: User(
         user_id=1,
         username="testuser",
         password_hash="dummy-hash"
@@ -39,7 +39,7 @@ def client(service):
             yield client
     finally:
         app.dependency_overrides.pop(get_cereal_service, None)
-        app.dependency_overrides.pop(require_authentication, None)
+        app.dependency_overrides.pop(require_session, None)
 
 
 @pytest.fixture
