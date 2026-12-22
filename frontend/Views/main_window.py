@@ -666,6 +666,10 @@ class MainWindow(QMainWindow):
         self.login_button.setEnabled(not busy and not self.logging_out)
         self.logout_button.setEnabled(not busy and not self.logging_out)
 
+        self.create_button.setVisible(authenticated)
+        self.edit_button.setVisible(authenticated)
+        self.delete_button.setVisible(authenticated)
+
         self.create_button.setEnabled(
             can_modify and lookups_available
         )

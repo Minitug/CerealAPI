@@ -606,6 +606,9 @@ def test_action_states(window, api, authenticated, selected):
         not authenticated
     )
 
+    assert window.create_button.isHidden() == (not authenticated)
+    assert window.edit_button.isHidden() == (not authenticated)
+    assert window.delete_button.isHidden() == (not authenticated)
     assert window.create_button.isEnabled() == authenticated
     assert window.edit_button.isEnabled() == (
         authenticated and selected
