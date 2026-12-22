@@ -4,8 +4,8 @@ from unittest.mock import Mock, patch
 import httpx
 import pytest
 
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtWidgets import QDialog, QHeaderView, QMessageBox
 
 from frontend.Services.api_client import ApiClient
 from frontend.Views.main_window import MainWindow
@@ -129,15 +129,39 @@ def test_table_headers(window):
     ]
 
     assert headers == list(MainWindow.COLUMNS.values())
+    assert headers[0] == "Name"
+    assert "ID" not in headers
 
 
 def test_table_contents(window, cereal):
     assert window.table.rowCount() == 1
+    assert window.table.item(0, 0).data(Qt.ItemDataRole.UserRole) == cereal["cereal_id"]
 
     for column, field in enumerate(MainWindow.COLUMNS):
-        assert window.table.item(0, column).text() == str(
-            cereal[field]
-        )
+        item = window.table.item(0, column)
+        assert item.text() == ("68.40" if field == "rating" else str(cereal[field]))
+        if field in MainWindow.NUMERIC_COLUMNS:
+            assert item.textAlignment() & Qt.AlignmentFlag.AlignRight
+
+
+def test_column_widths_are_resizable_and_preserved_on_refresh(window, qtbot):
+    column = list(MainWindow.COLUMNS).index("cereal_type_name")
+    header = window.table.horizontalHeader()
+    assert header.sectionResizeMode(column) == QHeaderView.ResizeMode.Interactive
+    assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Interactive
+    fitted_width = window.table.columnWidth(column)
+    assert fitted_width >= window.table.sizeHintForColumn(column) + 8
+
+    custom_width = fitted_width + 50
+    window.table.setColumnWidth(column, custom_width)
+    window.load_cereals()
+    qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+    assert window.table.columnWidth(column) == custom_width
+
+    window.show()
+    window.auto_fit_button.click()
+    assert window.table.columnWidth(column) == fitted_width
+    assert header.length() >= window.table.viewport().width()
 
 
 def test_nullable_table_value(window, api, cereal, qtbot):
