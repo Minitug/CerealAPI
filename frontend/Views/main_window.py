@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from frontend.Widgets.cereal_editor import CerealEditor
 from frontend.Widgets.login_dialog import LoginDialog
-from PySide6.QtCore import Qt, QThreadPool, QTimer, Slot
+from PySide6.QtCore import QEvent, Qt, QThreadPool, QTimer, Slot
 from frontend.Workers.worker import Worker
 from frontend.Widgets.cereal_details import CerealDetails
 from frontend.Widgets.filter_panel import FilterPanel
@@ -84,6 +84,8 @@ class MainWindow(QMainWindow):
 
         self.table = QTableWidget()
         self.columns_fitted = False
+        self.fitting_columns = False
+        self.fitted_name_width: int | None = None
         self.table.setColumnCount(len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels(
             list(self.COLUMNS.values())
@@ -104,6 +106,8 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive
         )
+        self.table.horizontalHeader().sectionResized.connect(self.on_column_resized)
+        self.table.viewport().installEventFilter(self)
 
         self.details = CerealDetails()
 
@@ -506,15 +510,43 @@ class MainWindow(QMainWindow):
     @Slot()
     def auto_fit_columns(self) -> None:
         header = self.table.horizontalHeader()
-        for column in range(self.table.columnCount()):
-            content_width = self.table.sizeHintForColumn(column) + 8
-            width = max(header.sectionSizeHint(column), content_width)
-            self.table.setColumnWidth(column, width)
+        self.fitting_columns = True
+        try:
+            for column in range(self.table.columnCount()):
+                content_width = self.table.sizeHintForColumn(column) + 8
+                width = max(header.sectionSizeHint(column), content_width)
+                self.table.setColumnWidth(column, width)
+        finally:
+            self.fitting_columns = False
 
+        self.fitted_name_width = self.table.columnWidth(0)
         self.table.updateGeometries()
-        spare_width = self.table.viewport().width() - header.length()
-        if spare_width > 0:
-            self.table.setColumnWidth(0, self.table.columnWidth(0) + spare_width)
+        self.fit_name_to_viewport()
+
+    @Slot(int, int, int)
+    def on_column_resized(self, column: int, old_size: int, new_size: int) -> None:
+        if not self.fitting_columns:
+            self.fitted_name_width = None
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
+            if self.fitted_name_width is not None:
+                QTimer.singleShot(0, self.fit_name_to_viewport)
+        return super().eventFilter(watched, event)
+
+    @Slot()
+    def fit_name_to_viewport(self) -> None:
+        if self.closing or self.fitted_name_width is None:
+            return
+
+        header = self.table.horizontalHeader()
+        other_width = header.length() - self.table.columnWidth(0)
+        width = max(self.fitted_name_width, self.table.viewport().width() - other_width)
+        self.fitting_columns = True
+        try:
+            self.table.setColumnWidth(0, width)
+        finally:
+            self.fitting_columns = False
 
     @Slot()
     def on_cereals_loading_finished(self) -> None:

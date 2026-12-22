@@ -168,6 +168,11 @@ def test_column_widths_are_resizable_and_preserved_on_refresh(window, qtbot):
     window.load_cereals()
     qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
     assert window.table.columnWidth(column) == custom_width
+    custom_name_width = window.table.columnWidth(0)
+    window.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+    qtbot.waitUntil(window.table.verticalScrollBar().isVisible, timeout=5000)
+    assert window.table.columnWidth(0) == custom_name_width
+    assert window.table.columnWidth(column) == custom_width
 
     window.auto_fit_button.click()
     assert window.table.columnWidth(column) == fitted_width
@@ -182,13 +187,27 @@ def test_initial_auto_fit_accounts_for_vertical_scrollbar(api, cereal, qtbot):
     qtbot.addWidget(window)
     window.show()
     try:
+        header = window.table.horizontalHeader()
+
+        def table_fills_viewport():
+            return (
+                header.length() == window.table.viewport().width()
+                and not window.table.horizontalScrollBar().isVisible()
+            )
+
         qtbot.waitUntil(
-            lambda: window.columns_fitted and window.table.verticalScrollBar().isVisible(),
+            lambda: (
+                window.columns_fitted
+                and window.table.verticalScrollBar().isVisible()
+                and table_fills_viewport()
+            ),
             timeout=5000
         )
-        header = window.table.horizontalHeader()
-        assert header.length() == window.table.viewport().width()
-        assert not window.table.horizontalScrollBar().isVisible()
+
+        window.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        qtbot.waitUntil(table_fills_viewport, timeout=5000)
+        window.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        qtbot.waitUntil(table_fills_viewport, timeout=5000)
     finally:
         window.closing = True
         window.thread_pool.waitForDone()
