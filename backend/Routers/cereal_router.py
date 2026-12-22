@@ -70,7 +70,7 @@ def get_image(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error)
         ) from error
-    
+
 
 @router.post(
     "",

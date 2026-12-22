@@ -1,5 +1,4 @@
 import httpx
-import time
 from decimal import Decimal
 
 from frontend.Widgets.cereal_editor import CerealEditor
@@ -20,8 +19,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QHBoxLayout,
     QPushButton,
-    QLabel,
-    QDialog
+    QLabel
 )
 
 from frontend.Services.api_client import ApiClient
@@ -184,11 +182,11 @@ class MainWindow(QMainWindow):
         self.load_lookups()
         self.load_cereals()
 
-    
+
     def on_cereal_selected(self) -> None:
         if self.loading_cereals or self.closing:
             return
-        
+
         self.details_request_id += 1
         request_id = self.details_request_id
 
@@ -291,7 +289,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         if self.closing:
             return
-        
+
         worker = Worker(function, *args, **kwargs)
 
         worker.signals.result.connect(
@@ -400,7 +398,7 @@ class MainWindow(QMainWindow):
     def on_lookups_loaded(self, result) -> None:
         if self.closing:
             return
-        
+
         self.manufacturers, self.cereal_types = result
 
         self.filter_panel.set_manufacturers(
@@ -426,7 +424,7 @@ class MainWindow(QMainWindow):
         self.note_connection_error(error)
         self.statusBar().showMessage(self.lookup_error)
         self.update_action_states()
-            
+
 
     def load_cereals(
         self,
@@ -460,7 +458,7 @@ class MainWindow(QMainWindow):
 
         self.current_params = self.pending_params
         self.failed_cereal_load = None
-        
+
         self.details_request_id += 1
 
         self.table.clearSelection()
@@ -827,7 +825,7 @@ class MainWindow(QMainWindow):
     def on_edit_loaded(self, cereal: dict) -> None:
         if self.closing:
             return
-        
+
         self.editor_dialog = CerealEditor(
             self.manufacturers,
             self.cereal_types,
@@ -872,7 +870,7 @@ class MainWindow(QMainWindow):
     def on_edit_load_error(self, error: Exception) -> None:
         if self.closing:
             return
-        
+
         self.show_api_error(error)
         self.finish_editing()
 

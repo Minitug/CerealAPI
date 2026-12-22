@@ -148,7 +148,7 @@ class CerealRepository:
                 cereal.rating
             ))
 
-    
+
     @staticmethod
     def _map_row(row: pyodbc.Row) -> Cereal:
         return Cereal(
