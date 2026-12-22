@@ -136,6 +136,26 @@ END;
 GO
 
 -- =============================================
+-- AuthSessions
+-- =============================================
+
+IF OBJECT_ID(N'dbo.AuthSessions', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.AuthSessions
+    (
+        TokenDigest BINARY(32) PRIMARY KEY,
+        UserID INT NOT NULL,
+        ExpiresAt DATETIME2 NOT NULL,
+
+        CONSTRAINT FK_AuthSessions_Users
+            FOREIGN KEY (UserID) REFERENCES dbo.Users(UserID) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IX_AuthSessions_ExpiresAt ON dbo.AuthSessions (ExpiresAt);
+END;
+GO
+
+-- =============================================
 -- Seed Manufacturers
 -- =============================================
 

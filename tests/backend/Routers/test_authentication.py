@@ -4,17 +4,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import app
-from backend.Dependencies.auth import get_auth_service
+from backend.Dependencies.auth import get_session_service
 from backend.Routers.cereal_router import get_cereal_service
-from backend.Services.auth_service import AuthService
+from backend.Services.session_service import SessionService
 from backend.Services.cereal_service import CerealService
-from backend.Models.user import User
 from backend.Schemas.cereal_schema import CerealRequest, CerealResponse
 
 
 @pytest.fixture
-def auth_service():
-    return Mock(spec=AuthService)
+def session_service():
+    return Mock(spec=SessionService)
 
 
 @pytest.fixture
@@ -23,15 +22,15 @@ def cereal_service():
 
 
 @pytest.fixture
-def client(auth_service, cereal_service):
-    app.dependency_overrides[get_auth_service] = lambda: auth_service
+def client(session_service, cereal_service):
+    app.dependency_overrides[get_session_service] = lambda: session_service
     app.dependency_overrides[get_cereal_service] = lambda: cereal_service
 
     try:
         with TestClient(app) as client:
             yield client
     finally:
-        app.dependency_overrides.pop(get_auth_service, None)
+        app.dependency_overrides.pop(get_session_service, None)
         app.dependency_overrides.pop(get_cereal_service, None)
 
 
@@ -58,14 +57,14 @@ PROTECTED_ENDPOINTS = [
 
 
 def test_get_without_authentication(
-    client, auth_service, cereal_service
+    client, session_service, cereal_service
 ):
     cereal_service.get_all.return_value = []
 
     response = client.get("/api/cereals")
 
     assert response.status_code == 200
-    auth_service.authenticate.assert_not_called()
+    session_service.get_user.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -73,7 +72,7 @@ def test_get_without_authentication(
     PROTECTED_ENDPOINTS
 )
 def test_missing_credentials(
-    client, auth_service, cereal_service, request_body,
+    client, session_service, cereal_service, request_body,
     method, path, operation, expected_status
 ):
     response = client.request(
@@ -83,9 +82,9 @@ def test_missing_credentials(
     )
 
     assert response.status_code == 401
-    assert response.headers["WWW-Authenticate"] == "Basic"
+    assert response.headers["WWW-Authenticate"] == "Bearer"
 
-    auth_service.authenticate.assert_not_called()
+    session_service.get_user.assert_not_called()
     getattr(cereal_service, operation).assert_not_called()
 
 
@@ -94,24 +93,24 @@ def test_missing_credentials(
     PROTECTED_ENDPOINTS
 )
 def test_invalid_credentials(
-    client, auth_service, cereal_service, request_body,
+    client, session_service, cereal_service, request_body,
     method, path, operation, expected_status
 ):
-    auth_service.authenticate.return_value = None
+    session_service.get_user.return_value = None
 
     response = client.request(
         method,
         path,
         json=request_body,
-        auth=("testuser", "wrongpassword")
+        headers={"Authorization": "Bearer invalid-token"}
     )
 
     assert response.status_code == 401
-    assert response.json()["detail"] == "Invalid username or password."
-    assert response.headers["WWW-Authenticate"] == "Basic"
+    assert response.json()["detail"] == "Invalid or expired session."
+    assert response.headers["WWW-Authenticate"] == "Bearer"
 
-    auth_service.authenticate.assert_called_once_with(
-        "testuser", "wrongpassword"
+    session_service.get_user.assert_called_once_with(
+        "invalid-token"
     )
 
     getattr(cereal_service, operation).assert_not_called()
@@ -122,14 +121,10 @@ def test_invalid_credentials(
     PROTECTED_ENDPOINTS
 )
 def test_valid_credentials(
-    client, auth_service, cereal_service, request_body,
+    client, session_service, cereal_service, request_body,
     cereal_response, method, path, operation, expected_status
 ):
-    auth_service.authenticate.return_value = User(
-        user_id=1,
-        username="testuser",
-        password_hash="dummy-hash"
-    )
+    session_service.get_user.return_value = (1, "testuser")
 
     cereal_service.create.return_value = cereal_response
     cereal_service.update.return_value = cereal_response
@@ -139,20 +134,20 @@ def test_valid_credentials(
         method,
         path,
         json=request_body,
-        auth=("testuser", "testpassword")
+        headers={"Authorization": "Bearer valid-token"}
     )
 
     assert response.status_code == expected_status
 
-    auth_service.authenticate.assert_called_once_with(
-        "testuser", "testpassword"
+    session_service.get_user.assert_called_once_with(
+        "valid-token"
     )
 
     getattr(cereal_service, operation).assert_called_once()
 
 
 def test_get_image_without_authentication(
-    client, auth_service, cereal_service, tmp_path
+    client, session_service, cereal_service, tmp_path
 ):
     image = tmp_path / "Cheerios.jpg"
     image.write_bytes(b"test-image-content")
@@ -164,5 +159,5 @@ def test_get_image_without_authentication(
     assert response.status_code == 200
     assert response.content == b"test-image-content"
 
-    auth_service.authenticate.assert_not_called()
+    session_service.get_user.assert_not_called()
     cereal_service.get_image.assert_called_once_with(1)

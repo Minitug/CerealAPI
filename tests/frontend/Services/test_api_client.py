@@ -1,4 +1,3 @@
-import base64
 
 import httpx
 import pytest
@@ -111,18 +110,11 @@ def test_login(api):
         "username": "admin"
     }
 
-    credentials = base64.b64encode(
-        b"admin:password"
-    ).decode("ascii")
-
     def handler(request):
-        assert request.method == "GET"
-        assert request.url.path == "/api/auth/me"
-        assert request.headers["Authorization"] == (
-            f"Basic {credentials}"
-        )
-
-        return httpx.Response(200, json=expected)
+        assert request.method == "POST"
+        assert request.url.path == "/api/auth/login"
+        assert json.loads(request.content) == {"username": "admin", "password": "password"}
+        return httpx.Response(200, json={"access_token": "test-token", "user": expected})
 
     set_transport(api, handler)
 
@@ -144,18 +136,30 @@ def test_login_invalid_credentials(api):
         api.login("admin", "incorrect")
 
     assert not api.is_authenticated
-    assert api.auth is None
+    assert api.access_token is None
 
 
-def test_logout(api):
-    api.auth = httpx.BasicAuth("admin", "password")
+@pytest.mark.parametrize("status_code", [204, 401, 500])
+def test_logout(api, status_code):
+    api.access_token = "test-token"
 
     assert api.is_authenticated
 
-    api.logout()
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/api/auth/logout"
+        assert request.headers["Authorization"] == "Bearer test-token"
+        return httpx.Response(status_code)
+
+    set_transport(api, handler)
+    if status_code == 500:
+        with pytest.raises(httpx.HTTPStatusError):
+            api.logout()
+    else:
+        api.logout()
 
     assert not api.is_authenticated
-    assert api.auth is None
+    assert api.access_token is None
 
 
 @pytest.mark.parametrize(
@@ -168,7 +172,7 @@ def test_logout(api):
 def test_write_requests(
     api, method, http_method, path, status_code
 ):
-    api.auth = httpx.BasicAuth("admin", "password")
+    api.access_token = "test-token"
 
     data = {
         "name": "Test cereal",
@@ -184,7 +188,7 @@ def test_write_requests(
         assert request.method == http_method
         assert request.url.path == path
         assert json.loads(request.content) == data
-        assert "Authorization" in request.headers
+        assert request.headers["Authorization"] == "Bearer test-token"
 
         return httpx.Response(status_code, json=expected)
 
@@ -199,12 +203,12 @@ def test_write_requests(
 
 
 def test_delete_cereal(api):
-    api.auth = httpx.BasicAuth("admin", "password")
+    api.access_token = "test-token"
 
     def handler(request):
         assert request.method == "DELETE"
         assert request.url.path == "/api/cereals/1"
-        assert "Authorization" in request.headers
+        assert request.headers["Authorization"] == "Bearer test-token"
 
         return httpx.Response(204)
 

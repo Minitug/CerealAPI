@@ -10,7 +10,7 @@ class ApiClient:
             base_url=base_url,
             timeout=10.0
         )
-        self.auth: httpx.BasicAuth | None = None
+        self.access_token: str | None = None
 
     def check_health(self) -> None:
         response = self.client.get("/health", timeout=1.0)
@@ -46,7 +46,7 @@ class ApiClient:
         response = self.client.post(
             "/cereals",
             json=data,
-            auth=self.auth
+            headers=self._session_headers()
         )
         response.raise_for_status()
         return response.json()
@@ -55,7 +55,7 @@ class ApiClient:
         response = self.client.put(
             f"/cereals/{cereal_id}",
             json=data,
-            auth=self.auth
+            headers=self._session_headers()
         )
         response.raise_for_status()
         return response.json()
@@ -63,31 +63,41 @@ class ApiClient:
     def delete_cereal(self, cereal_id: int) -> None:
         response = self.client.delete(
             f"/cereals/{cereal_id}",
-            auth=self.auth
+            headers=self._session_headers()
         )
         response.raise_for_status()
 
+
+    def _session_headers(self) -> dict[str, str]:
+        if self.access_token is None:
+            return {}
+        return {"Authorization": f"Bearer {self.access_token}"}
 
     def login(self, username: str, password: str) -> dict:
-        auth = httpx.BasicAuth(username, password)
-
-        response = self.client.get(
-            "/auth/me",
-            auth=auth
+        response = self.client.post(
+            "/auth/login", json={"username": username, "password": password}
         )
         response.raise_for_status()
 
-        user = response.json()
-        self.auth = auth
-
+        session = response.json()
+        user = session["user"]
+        self.access_token = session["access_token"]
         return user
 
     def logout(self) -> None:
-        self.auth = None
+        headers = self._session_headers()
+        self.clear_session()
+        if headers:
+            response = self.client.post("/auth/logout", headers=headers)
+            if response.status_code != 401:
+                response.raise_for_status()
+
+    def clear_session(self) -> None:
+        self.access_token = None
 
     @property
     def is_authenticated(self) -> bool:
-        return self.auth is not None
+        return self.access_token is not None
 
     def close(self) -> None:
         self.client.close()
