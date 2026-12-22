@@ -1,5 +1,4 @@
 from unittest.mock import MagicMock, patch
-from unittest.mock import call
 from backend.Models.cereal import Cereal
 from types import SimpleNamespace
 import pytest
