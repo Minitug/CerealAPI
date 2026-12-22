@@ -145,12 +145,23 @@ def test_table_contents(window, cereal):
 
 
 def test_column_widths_are_resizable_and_preserved_on_refresh(window, qtbot):
+    window.show()
+    qtbot.waitUntil(lambda: window.columns_fitted, timeout=5000)
     column = list(MainWindow.COLUMNS).index("cereal_type_name")
     header = window.table.horizontalHeader()
     assert header.sectionResizeMode(column) == QHeaderView.ResizeMode.Interactive
     assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Interactive
     fitted_width = window.table.columnWidth(column)
     assert fitted_width >= window.table.sizeHintForColumn(column) + 8
+    initial_widths = [
+        window.table.columnWidth(index) for index in range(window.table.columnCount())
+    ]
+    assert header.length() >= window.table.viewport().width()
+
+    window.auto_fit_button.click()
+    assert initial_widths == [
+        window.table.columnWidth(index) for index in range(window.table.columnCount())
+    ]
 
     custom_width = fitted_width + 50
     window.table.setColumnWidth(column, custom_width)
@@ -158,10 +169,29 @@ def test_column_widths_are_resizable_and_preserved_on_refresh(window, qtbot):
     qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
     assert window.table.columnWidth(column) == custom_width
 
-    window.show()
     window.auto_fit_button.click()
     assert window.table.columnWidth(column) == fitted_width
     assert header.length() >= window.table.viewport().width()
+
+
+def test_initial_auto_fit_accounts_for_vertical_scrollbar(api, cereal, qtbot):
+    api.get_cereals.return_value = [
+        {**cereal, "cereal_id": index} for index in range(1, 101)
+    ]
+    window = MainWindow(api)
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        qtbot.waitUntil(
+            lambda: window.columns_fitted and window.table.verticalScrollBar().isVisible(),
+            timeout=5000
+        )
+        header = window.table.horizontalHeader()
+        assert header.length() == window.table.viewport().width()
+        assert not window.table.horizontalScrollBar().isVisible()
+    finally:
+        window.closing = True
+        window.thread_pool.waitForDone()
 
 
 def test_nullable_table_value(window, api, cereal, qtbot):

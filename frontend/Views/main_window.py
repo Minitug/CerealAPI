@@ -479,8 +479,7 @@ class MainWindow(QMainWindow):
                 self.table.setItem(row, column, item)
 
         if cereals and not self.columns_fitted:
-            self.auto_fit_columns()
-            self.columns_fitted = True
+            QTimer.singleShot(0, self.fit_columns_on_first_display)
 
         message = f"{len(cereals)} cereals loaded."
 
@@ -488,6 +487,21 @@ class MainWindow(QMainWindow):
             message = f"{self.pending_status_message} {message}"
 
         self.statusBar().showMessage(message)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.columns_fitted:
+            QTimer.singleShot(0, self.fit_columns_on_first_display)
+
+    @Slot()
+    def fit_columns_on_first_display(self) -> None:
+        if self.closing or self.columns_fitted or not self.table.isVisible():
+            return
+        if not self.table.rowCount():
+            return
+
+        self.auto_fit_columns()
+        self.columns_fitted = True
 
     @Slot()
     def auto_fit_columns(self) -> None:
@@ -497,6 +511,7 @@ class MainWindow(QMainWindow):
             width = max(header.sectionSizeHint(column), content_width)
             self.table.setColumnWidth(column, width)
 
+        self.table.updateGeometries()
         spare_width = self.table.viewport().width() - header.length()
         if spare_width > 0:
             self.table.setColumnWidth(0, self.table.columnWidth(0) + spare_width)
