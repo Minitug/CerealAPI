@@ -648,6 +648,27 @@ def test_action_states(window, api, authenticated, selected):
     )
 
 
+def test_details_id_visibility_updates_for_selected_cereal(window, api, cereal, qtbot):
+    window.table.selectRow(0)
+    qtbot.waitUntil(
+        lambda: window.details.title.text() == cereal["name"], timeout=5000
+    )
+    id_label = window.details.labels["cereal_id"]
+    id_caption = window.details.form.labelForField(id_label)
+    assert id_label.isHidden() and id_caption.isHidden()
+
+    authenticate(window, api)
+    assert not id_label.isHidden() and not id_caption.isHidden()
+    assert id_label.text() == str(cereal["cereal_id"])
+
+    api.logout.side_effect = lambda: setattr(api, "is_authenticated", False)
+    window.on_logout()
+    qtbot.waitUntil(lambda: not window.logging_out, timeout=5000)
+    assert id_label.isHidden() and id_caption.isHidden()
+    assert window.details.title.text() == cereal["name"]
+    api.get_cereal.assert_called_once_with(cereal["cereal_id"])
+
+
 def test_login_success(window, api, qtbot):
     user = {"user_id": 1, "username": "admin"}
 

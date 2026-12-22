@@ -654,6 +654,7 @@ class MainWindow(QMainWindow):
         self.retry_loading_button.setToolTip(self.lookup_error or "")
 
         authenticated = self.api.is_authenticated
+        self.details.set_id_visible(authenticated)
         selected = bool(self.table.selectedItems())
 
         busy = (

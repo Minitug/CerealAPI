@@ -44,17 +44,19 @@ class CerealDetails(QWidget):
 
         self.labels = {}
 
-        form = QFormLayout()
+        self.form = QFormLayout()
 
         for field, name in self.FIELDS.items():
             label = QLabel("-")
             self.labels[field] = label
-            form.addRow(name, label)
+            self.form.addRow(name, label)
+
+        self.set_id_visible(False)
 
         content_layout = QVBoxLayout()
         content_layout.addWidget(self.title)
         content_layout.addWidget(self.image)
-        content_layout.addLayout(form)
+        content_layout.addLayout(self.form)
         content_layout.addStretch()
 
         content = QWidget()
@@ -66,6 +68,9 @@ class CerealDetails(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addWidget(scroll)
+
+    def set_id_visible(self, visible: bool) -> None:
+        self.form.setRowVisible(self.labels["cereal_id"], visible)
 
     def set_cereal(self, cereal: dict) -> None:
         self.title.setText(cereal["name"])
