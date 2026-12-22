@@ -2,6 +2,15 @@
 
 CerealAPI is a Windows desktop application and REST API for browsing and managing a cereal catalogue. The PySide6 desktop app talks to a FastAPI backend over HTTPS, and the backend stores catalogue data and sign-in sessions in SQL Server LocalDB.
 
+![CerealAPI catalogue while signed out](images/screenshot_logged_out.png)
+
+<details>
+<summary>Desktop app after signing in</summary>
+
+![CerealAPI catalogue while signed in, with create, edit and delete controls](images/screenshot_logged_in.png)
+
+</details>
+
 ## Features
 
 - Browse, filter and sort cereals, and view nutritional information and product images.
