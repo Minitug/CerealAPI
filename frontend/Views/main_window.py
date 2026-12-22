@@ -1,9 +1,10 @@
 import httpx
 import time
+from decimal import Decimal
 
 from frontend.Widgets.cereal_editor import CerealEditor
 from frontend.Widgets.login_dialog import LoginDialog
-from PySide6.QtCore import Qt, QThreadPool, QTimer, Slot
+from PySide6.QtCore import QEvent, Qt, QThreadPool, QTimer, Slot
 from frontend.Workers.worker import Worker
 from frontend.Widgets.cereal_details import CerealDetails
 from frontend.Widgets.filter_panel import FilterPanel
@@ -28,7 +29,6 @@ from frontend.Services.api_client import ApiClient
 
 class MainWindow(QMainWindow):
     COLUMNS = {
-        "cereal_id": "ID",
         "name": "Name",
         "manufacturer_name": "Manufacturer",
         "cereal_type_name": "Type",
@@ -38,6 +38,7 @@ class MainWindow(QMainWindow):
         "sugars": "Sugars",
         "rating": "Rating"
     }
+    NUMERIC_COLUMNS = {"calories", "protein", "fat", "sugars", "rating"}
 
     def __init__(self, api: ApiClient):
         super().__init__()
@@ -82,6 +83,9 @@ class MainWindow(QMainWindow):
         self.resize(1200, 700)
 
         self.table = QTableWidget()
+        self.columns_fitted = False
+        self.fitting_columns = False
+        self.fitted_name_width: int | None = None
         self.table.setColumnCount(len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels(
             list(self.COLUMNS.values())
@@ -100,11 +104,10 @@ class MainWindow(QMainWindow):
         self.table.verticalHeader().setVisible(False)
 
         self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
+            QHeaderView.ResizeMode.Interactive
         )
-        self.table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
-        )
+        self.table.horizontalHeader().sectionResized.connect(self.on_column_resized)
+        self.table.viewport().installEventFilter(self)
 
         self.details = CerealDetails()
 
@@ -126,6 +129,8 @@ class MainWindow(QMainWindow):
         self.create_button = QPushButton("Create cereal")
         self.edit_button = QPushButton("Edit cereal")
         self.delete_button = QPushButton("Delete cereal")
+        self.auto_fit_button = QPushButton("Auto-fit columns")
+        self.auto_fit_button.clicked.connect(self.auto_fit_columns)
 
         self.retry_loading_button = QPushButton("Retry loading")
         self.retry_loading_button.clicked.connect(self.retry_loading)
@@ -139,6 +144,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.create_button)
         toolbar.addWidget(self.edit_button)
         toolbar.addWidget(self.delete_button)
+        toolbar.addWidget(self.auto_fit_button)
         toolbar.addStretch()
         toolbar.addWidget(self.auth_label)
         toolbar.addWidget(self.login_button)
@@ -465,10 +471,19 @@ class MainWindow(QMainWindow):
         for row, cereal in enumerate(cereals):
             for column, field in enumerate(self.COLUMNS):
                 value = cereal[field]
+                if field == "rating" and value is not None:
+                    value = f"{Decimal(str(value)):.2f}"
                 item = QTableWidgetItem(
                     "" if value is None else str(value)
                 )
+                if field in self.NUMERIC_COLUMNS:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if field == "name":
+                    item.setData(Qt.ItemDataRole.UserRole, cereal["cereal_id"])
                 self.table.setItem(row, column, item)
+
+        if cereals and not self.columns_fitted:
+            QTimer.singleShot(0, self.fit_columns_on_first_display)
 
         message = f"{len(cereals)} cereals loaded."
 
@@ -477,6 +492,61 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage(message)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.columns_fitted:
+            QTimer.singleShot(0, self.fit_columns_on_first_display)
+
+    @Slot()
+    def fit_columns_on_first_display(self) -> None:
+        if self.closing or self.columns_fitted or not self.table.isVisible():
+            return
+        if not self.table.rowCount():
+            return
+
+        self.auto_fit_columns()
+        self.columns_fitted = True
+
+    @Slot()
+    def auto_fit_columns(self) -> None:
+        header = self.table.horizontalHeader()
+        self.fitting_columns = True
+        try:
+            for column in range(self.table.columnCount()):
+                content_width = self.table.sizeHintForColumn(column) + 8
+                width = max(header.sectionSizeHint(column), content_width)
+                self.table.setColumnWidth(column, width)
+        finally:
+            self.fitting_columns = False
+
+        self.fitted_name_width = self.table.columnWidth(0)
+        self.table.updateGeometries()
+        self.fit_name_to_viewport()
+
+    @Slot(int, int, int)
+    def on_column_resized(self, column: int, old_size: int, new_size: int) -> None:
+        if not self.fitting_columns:
+            self.fitted_name_width = None
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
+            if self.fitted_name_width is not None:
+                QTimer.singleShot(0, self.fit_name_to_viewport)
+        return super().eventFilter(watched, event)
+
+    @Slot()
+    def fit_name_to_viewport(self) -> None:
+        if self.closing or self.fitted_name_width is None:
+            return
+
+        header = self.table.horizontalHeader()
+        other_width = header.length() - self.table.columnWidth(0)
+        width = max(self.fitted_name_width, self.table.viewport().width() - other_width)
+        self.fitting_columns = True
+        try:
+            self.table.setColumnWidth(0, width)
+        finally:
+            self.fitting_columns = False
 
     @Slot()
     def on_cereals_loading_finished(self) -> None:
@@ -616,6 +686,7 @@ class MainWindow(QMainWindow):
         self.retry_loading_button.setToolTip(self.lookup_error or "")
 
         authenticated = self.api.is_authenticated
+        self.details.set_id_visible(authenticated)
         selected = bool(self.table.selectedItems())
 
         busy = (
@@ -643,6 +714,10 @@ class MainWindow(QMainWindow):
         self.login_button.setEnabled(not busy and not self.logging_out)
         self.logout_button.setEnabled(not busy and not self.logging_out)
 
+        self.create_button.setVisible(authenticated)
+        self.edit_button.setVisible(authenticated)
+        self.delete_button.setVisible(authenticated)
+
         self.create_button.setEnabled(
             can_modify and lookups_available
         )
@@ -668,7 +743,7 @@ class MainWindow(QMainWindow):
 
         row = selected[0].row()
 
-        return int(self.table.item(row, 0).text())
+        return self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
 
 
     def on_create(self) -> None:
@@ -816,7 +891,7 @@ class MainWindow(QMainWindow):
             return
 
         row = self.table.selectedItems()[0].row()
-        name = self.table.item(row, 1).text()
+        name = self.table.item(row, 0).text()
 
         answer = QMessageBox.question(
             self,

@@ -4,8 +4,8 @@ from unittest.mock import Mock, patch
 import httpx
 import pytest
 
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtWidgets import QDialog, QHeaderView, QMessageBox
 
 from frontend.Services.api_client import ApiClient
 from frontend.Views.main_window import MainWindow
@@ -129,15 +129,88 @@ def test_table_headers(window):
     ]
 
     assert headers == list(MainWindow.COLUMNS.values())
+    assert headers[0] == "Name"
+    assert "ID" not in headers
 
 
 def test_table_contents(window, cereal):
     assert window.table.rowCount() == 1
+    assert window.table.item(0, 0).data(Qt.ItemDataRole.UserRole) == cereal["cereal_id"]
 
     for column, field in enumerate(MainWindow.COLUMNS):
-        assert window.table.item(0, column).text() == str(
-            cereal[field]
+        item = window.table.item(0, column)
+        assert item.text() == ("68.40" if field == "rating" else str(cereal[field]))
+        if field in MainWindow.NUMERIC_COLUMNS:
+            assert item.textAlignment() & Qt.AlignmentFlag.AlignRight
+
+
+def test_column_widths_are_resizable_and_preserved_on_refresh(window, qtbot):
+    window.show()
+    qtbot.waitUntil(lambda: window.columns_fitted, timeout=5000)
+    column = list(MainWindow.COLUMNS).index("cereal_type_name")
+    header = window.table.horizontalHeader()
+    assert header.sectionResizeMode(column) == QHeaderView.ResizeMode.Interactive
+    assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Interactive
+    fitted_width = window.table.columnWidth(column)
+    assert fitted_width >= window.table.sizeHintForColumn(column) + 8
+    initial_widths = [
+        window.table.columnWidth(index) for index in range(window.table.columnCount())
+    ]
+    assert header.length() >= window.table.viewport().width()
+
+    window.auto_fit_button.click()
+    assert initial_widths == [
+        window.table.columnWidth(index) for index in range(window.table.columnCount())
+    ]
+
+    custom_width = fitted_width + 50
+    window.table.setColumnWidth(column, custom_width)
+    window.load_cereals()
+    qtbot.waitUntil(lambda: not window.loading_cereals, timeout=5000)
+    assert window.table.columnWidth(column) == custom_width
+    custom_name_width = window.table.columnWidth(0)
+    window.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+    qtbot.waitUntil(window.table.verticalScrollBar().isVisible, timeout=5000)
+    assert window.table.columnWidth(0) == custom_name_width
+    assert window.table.columnWidth(column) == custom_width
+
+    window.auto_fit_button.click()
+    assert window.table.columnWidth(column) == fitted_width
+    assert header.length() >= window.table.viewport().width()
+
+
+def test_initial_auto_fit_accounts_for_vertical_scrollbar(api, cereal, qtbot):
+    api.get_cereals.return_value = [
+        {**cereal, "cereal_id": index} for index in range(1, 101)
+    ]
+    window = MainWindow(api)
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        header = window.table.horizontalHeader()
+
+        def table_fills_viewport():
+            return (
+                header.length() == window.table.viewport().width()
+                and not window.table.horizontalScrollBar().isVisible()
+            )
+
+        qtbot.waitUntil(
+            lambda: (
+                window.columns_fitted
+                and window.table.verticalScrollBar().isVisible()
+                and table_fills_viewport()
+            ),
+            timeout=5000
         )
+
+        window.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        qtbot.waitUntil(table_fills_viewport, timeout=5000)
+        window.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        qtbot.waitUntil(table_fills_viewport, timeout=5000)
+    finally:
+        window.closing = True
+        window.thread_pool.waitForDone()
 
 
 def test_nullable_table_value(window, api, cereal, qtbot):
@@ -582,6 +655,9 @@ def test_action_states(window, api, authenticated, selected):
         not authenticated
     )
 
+    assert window.create_button.isHidden() == (not authenticated)
+    assert window.edit_button.isHidden() == (not authenticated)
+    assert window.delete_button.isHidden() == (not authenticated)
     assert window.create_button.isEnabled() == authenticated
     assert window.edit_button.isEnabled() == (
         authenticated and selected
@@ -589,6 +665,27 @@ def test_action_states(window, api, authenticated, selected):
     assert window.delete_button.isEnabled() == (
         authenticated and selected
     )
+
+
+def test_details_id_visibility_updates_for_selected_cereal(window, api, cereal, qtbot):
+    window.table.selectRow(0)
+    qtbot.waitUntil(
+        lambda: window.details.title.text() == cereal["name"], timeout=5000
+    )
+    id_label = window.details.labels["cereal_id"]
+    id_caption = window.details.form.labelForField(id_label)
+    assert id_label.isHidden() and id_caption.isHidden()
+
+    authenticate(window, api)
+    assert not id_label.isHidden() and not id_caption.isHidden()
+    assert id_label.text() == str(cereal["cereal_id"])
+
+    api.logout.side_effect = lambda: setattr(api, "is_authenticated", False)
+    window.on_logout()
+    qtbot.waitUntil(lambda: not window.logging_out, timeout=5000)
+    assert id_label.isHidden() and id_caption.isHidden()
+    assert window.details.title.text() == cereal["name"]
+    api.get_cereal.assert_called_once_with(cereal["cereal_id"])
 
 
 def test_login_success(window, api, qtbot):
